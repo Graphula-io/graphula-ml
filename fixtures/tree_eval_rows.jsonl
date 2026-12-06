@@ -1,0 +1,4 @@
+{"id":"tree-01","params":{"anomaly_score":"30","trust_score":"65"}}
+{"id":"tree-02","params":{"anomaly_score":"72","trust_score":"20"}}
+{"id":"tree-03","params":{"anomaly_score":"64","trust_score":"82"}}
+{"id":"tree-04","params":{"anomaly_score":null,"trust_score":"50"}}

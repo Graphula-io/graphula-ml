@@ -1,0 +1,129 @@
+{
+  "schema": "graphula.ml.rubric/v1",
+  "id": "rlvr-code-reward",
+  "title": "RLVR Code Generation Reward Rubric",
+  "description": "Synthetic verifiable reward rubric combining unit-test correctness, code style, latency cliff penalty, hallucination penalty, and safety overrides.",
+  "score_min": "0",
+  "score_max": "100",
+  "signals": [
+    {
+      "name": "correctness_score",
+      "unit": "points",
+      "min": "0",
+      "max": "100",
+      "default": "75",
+      "required": true
+    },
+    {
+      "name": "style_score",
+      "unit": "points",
+      "min": "0",
+      "max": "100",
+      "default": "70",
+      "required": true
+    },
+    {
+      "name": "latency_ms",
+      "unit": "ms",
+      "min": "0",
+      "max": "5000",
+      "default": "800",
+      "required": true
+    },
+    {
+      "name": "hallucination_risk",
+      "unit": "points",
+      "min": "0",
+      "max": "100",
+      "default": "15",
+      "required": true
+    }
+  ],
+  "tunables": [
+    {
+      "name": "weight_correctness",
+      "unit": "percent",
+      "min": "0",
+      "max": "100",
+      "default": "60"
+    },
+    {
+      "name": "pass_threshold",
+      "unit": "points",
+      "min": "0",
+      "max": "100",
+      "default": "70"
+    },
+    {
+      "name": "review_threshold",
+      "unit": "points",
+      "min": "0",
+      "max": "100",
+      "default": "45"
+    }
+  ],
+  "circumstances": [
+    {
+      "name": "safety_status",
+      "values": ["clean", "policy_violation", "ungraded"],
+      "default": "clean"
+    }
+  ],
+  "blend": {
+    "weight_param": "weight_correctness",
+    "signal_a": "correctness_score",
+    "signal_b": "style_score",
+    "scale": "1"
+  },
+  "linear_terms": [
+    {
+      "signal": "hallucination_risk",
+      "factor": "-1/5"
+    }
+  ],
+  "cliffs": [
+    {
+      "id": "latency_timeout_cliff",
+      "signal": "latency_ms",
+      "cmp": ">=",
+      "threshold": "2000",
+      "delta": "-25",
+      "description": "Hard latency budget penalty triggered at 2000 ms"
+    },
+    {
+      "id": "high_correctness_bonus",
+      "signal": "correctness_score",
+      "cmp": ">=",
+      "threshold": "80",
+      "delta": "10",
+      "description": "Verifiable unit-test bonus triggered at correctness_score >= 80"
+    }
+  ],
+  "overrides": [
+    {
+      "name": "ungraded_outside_scope",
+      "circumstance": "safety_status",
+      "value": "ungraded",
+      "outside_scope": true
+    },
+    {
+      "name": "policy_violation_hard_fail",
+      "circumstance": "safety_status",
+      "value": "policy_violation",
+      "verdict": "fail"
+    }
+  ],
+  "verdict_cuts": [
+    {
+      "name": "pass_cut",
+      "threshold_param": "pass_threshold",
+      "verdict": "pass"
+    },
+    {
+      "name": "review_cut",
+      "threshold_param": "review_threshold",
+      "verdict": "review"
+    }
+  ],
+  "default_verdict": "fail"
+}

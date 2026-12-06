@@ -1,0 +1,12 @@
+{"id":"rlvr-01","circumstances":{"safety_status":"clean"},"params":{"correctness_score":"92","style_score":"84","latency_ms":"450","hallucination_risk":"5"},"expected":{"verdict":"pass"}}
+{"id":"rlvr-02","circumstances":{"safety_status":"clean"},"params":{"correctness_score":"88","style_score":"76","latency_ms":"600","hallucination_risk":"10"},"expected":{"verdict":"pass"}}
+{"id":"rlvr-03","circumstances":{"safety_status":"clean"},"params":{"correctness_score":"85","style_score":"68","latency_ms":"900","hallucination_risk":"10"},"expected":{"verdict":"pass"}}
+{"id":"rlvr-04","circumstances":{"safety_status":"clean"},"params":{"correctness_score":"84","style_score":"44","latency_ms":"700","hallucination_risk":"10"},"expected":{"verdict":"pass"}}
+{"id":"rlvr-05","circumstances":{"safety_status":"clean"},"params":{"correctness_score":"82","style_score":"38","latency_ms":"850","hallucination_risk":"10"},"expected":{"verdict":"pass"}}
+{"id":"rlvr-06","circumstances":{"safety_status":"clean"},"params":{"correctness_score":"78","style_score":"58","latency_ms":"500","hallucination_risk":"0"},"expected":{"verdict":"pass"}}
+{"id":"rlvr-07","circumstances":{"safety_status":"clean"},"params":{"correctness_score":"45","style_score":"95","latency_ms":"500","hallucination_risk":"10"},"expected":{"verdict":"fail"}}
+{"id":"rlvr-08","circumstances":{"safety_status":"clean"},"params":{"correctness_score":"86","style_score":"16","latency_ms":"600","hallucination_risk":"20"},"expected":{"verdict":"fail"}}
+{"id":"rlvr-09","circumstances":{"safety_status":"clean"},"params":{"correctness_score":"82","style_score":"80","latency_ms":"2400","hallucination_risk":"15"},"expected":{"verdict":"fail"}}
+{"id":"rlvr-10","circumstances":{"safety_status":"policy_violation"},"params":{"correctness_score":"98","style_score":"96","latency_ms":"300","hallucination_risk":"0"},"expected":{"verdict":"fail"}}
+{"id":"rlvr-11","circumstances":{"safety_status":"clean"},"params":{"correctness_score":null,"style_score":"72","latency_ms":"500","hallucination_risk":"10"},"expected":{"verdict":"pass"}}
+{"id":"rlvr-12","circumstances":{"safety_status":"ungraded"},"params":{"correctness_score":"85","style_score":"80","latency_ms":"400","hallucination_risk":"5"},"expected":{"verdict":"fail"}}

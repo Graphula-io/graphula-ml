@@ -1,0 +1,57 @@
+{
+  "schema": "graphula.ml.tree/v1",
+  "id": "risk-decision-tree",
+  "title": "Two-Feature Risk Classifier Tree",
+  "description": "Synthetic axis-aligned decision tree over anomaly_score and trust_score compiled into exact graphula/v1 predicates with missing-feature unresolved guards.",
+  "output_type": "sym",
+  "features": [
+    {
+      "name": "anomaly_score",
+      "unit": "points",
+      "min": "0",
+      "max": "100",
+      "default": "40"
+    },
+    {
+      "name": "trust_score",
+      "unit": "points",
+      "min": "0",
+      "max": "100",
+      "default": "60"
+    }
+  ],
+  "root": {
+    "label": "anomaly_cut",
+    "feature": "anomaly_score",
+    "cmp": "<=",
+    "threshold": "50",
+    "left": {
+      "label": "low_anomaly_trust_cut",
+      "feature": "trust_score",
+      "cmp": ">=",
+      "threshold": "40",
+      "left": {
+        "id": "leaf_allow_low_anomaly",
+        "leaf": "allow"
+      },
+      "right": {
+        "id": "leaf_review_low_trust",
+        "leaf": "review"
+      }
+    },
+    "right": {
+      "label": "high_anomaly_trust_cut",
+      "feature": "trust_score",
+      "cmp": ">=",
+      "threshold": "75",
+      "left": {
+        "id": "leaf_review_trusted_spike",
+        "leaf": "review"
+      },
+      "right": {
+        "id": "leaf_block_high_risk",
+        "leaf": "block"
+      }
+    }
+  }
+}
