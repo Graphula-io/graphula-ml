@@ -2,12 +2,18 @@
 //! to perform exact RLVR reward-cliff auditing, boundary hard-negative mining,
 //! and continuous post-model threshold/weight calibration.
 
+use std::collections::hash_map::RandomState;
 use std::collections::BTreeMap;
 use std::env;
-use std::fs;
+use std::fs::{self, OpenOptions};
+use std::hash::{BuildHasher, Hasher};
+use std::io::{ErrorKind, Write};
+#[cfg(unix)]
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::json::{jstr, obj, parse_json, JsonValue};
 use crate::rubric::{compile_rubric_to_graphula_v1, parse_rubric_spec, RUBRIC_SCHEMA_V1};
@@ -22,6 +28,7 @@ pub const CALIBRATE_SCHEMA_V1: &str = "graphula.ml.calibrate/v1";
 static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// Holds a resolved `graphula/v1` file path, automatically deleting temp compiled files on drop.
+/// Note: on `SIGKILL` (including ungraceful process termination), `Drop` does not execute.
 pub struct ResolvedGraph {
     pub path: PathBuf,
     pub graph_id: String,
@@ -39,7 +46,70 @@ impl Drop for ResolvedGraph {
     }
 }
 
-/// Resolves the `graphula` CLI binary: explicit override -> `GRAPHULA_BIN` -> sibling checkout -> PATH.
+/// Generates an unpredictable 64-bit nonce using stdlib RandomState, wall clock, PID, and counter.
+fn next_temp_nonce() -> u64 {
+    let mut h = RandomState::new().build_hasher();
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    h.write_u128(nanos);
+    h.write_u32(std::process::id());
+    h.write_u64(TMP_COUNTER.fetch_add(1, Ordering::Relaxed));
+    h.finish()
+}
+
+/// Atomically creates an exclusive (`O_CREAT | O_EXCL`, mode `0600` on Unix) temporary file
+/// using `candidate_fn` to propose paths, refusing to follow symlinks or overwrite existing files.
+pub fn write_exclusive_temp_with<F>(content: &[u8], mut candidate_fn: F) -> Result<PathBuf, String>
+where
+    F: FnMut(usize) -> PathBuf,
+{
+    for attempt in 0..64 {
+        let path = candidate_fn(attempt);
+        let mut opts = OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            opts.mode(0o600);
+        }
+        match opts.open(&path) {
+            Ok(mut file) => {
+                if let Err(e) = file.write_all(content) {
+                    let _ = fs::remove_file(&path);
+                    return Err(format!(
+                        "failed writing temp graph {}: {}",
+                        path.display(),
+                        e
+                    ));
+                }
+                return Ok(path);
+            }
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
+            Err(e) => {
+                return Err(format!(
+                    "failed creating exclusive temp graph {}: {}",
+                    path.display(),
+                    e
+                ));
+            }
+        }
+    }
+    Err("exhausted 64 attempts creating exclusive temporary graph file".to_string())
+}
+
+fn validate_key(kind: &str, key: &str) -> Result<(), String> {
+    if key.trim().is_empty() {
+        return Err(format!("{} key must not be empty", kind));
+    }
+    if key.contains('=') {
+        return Err(format!("{} key '{}' must not contain '='", kind, key));
+    }
+    Ok(())
+}
+
+/// Resolves the `graphula` CLI binary:
+/// explicit override -> `GRAPHULA_BIN` -> sibling checkout (CWD or `current_exe()`) -> `PATH`.
 pub fn resolve_graphula_bin(explicit: Option<&str>) -> String {
     if let Some(b) = explicit {
         if !b.is_empty() {
@@ -58,6 +128,20 @@ pub fn resolve_graphula_bin(explicit: Option<&str>) -> String {
         let p = Path::new(rel);
         if p.is_file() {
             return p.to_string_lossy().into_owned();
+        }
+    }
+    if let Ok(exe) = env::current_exe() {
+        // Handle `<repo>/target/{release,debug}/graphula-ml` -> `<repo>/../graphula/target/...`
+        for ancestor in exe.ancestors().skip(1).take(5) {
+            for rel in [
+                "graphula/target/release/graphula",
+                "graphula/target/debug/graphula",
+            ] {
+                let cand = ancestor.join(rel);
+                if cand.is_file() {
+                    return cand.to_string_lossy().into_owned();
+                }
+            }
         }
     }
     "graphula".to_string()
@@ -104,13 +188,18 @@ pub fn resolve_to_graphula_v1(input_path: &Path) -> Result<ResolvedGraph, String
     let mut declared_params = Vec::new();
     if let Some(arr) = cm.get("params").and_then(|v| v.as_arr().ok()) {
         for item in arr {
-            if let Ok(pm) = item.as_obj() {
-                if let (Some(n), Some(lo), Some(hi)) = (
-                    pm.get("name").and_then(|v| v.as_str().ok()),
-                    pm.get("min").and_then(|v| v.as_str().ok()),
-                    pm.get("max").and_then(|v| v.as_str().ok()),
-                ) {
-                    declared_params.push((n.to_string(), lo.to_string(), hi.to_string()));
+            let pm = item
+                .as_obj()
+                .map_err(|e| format!("invalid param entry in {}: {}", graph_id, e))?;
+            if let Some(name) = pm.get("name").and_then(|v| v.as_str().ok()) {
+                if let (Some(lo_v), Some(hi_v)) = (pm.get("min"), pm.get("max")) {
+                    let lo = lo_v
+                        .as_exact_scalar_str()
+                        .map_err(|e| format!("param '{}' min: {}", name, e))?;
+                    let hi = hi_v
+                        .as_exact_scalar_str()
+                        .map_err(|e| format!("param '{}' max: {}", name, e))?;
+                    declared_params.push((name.to_string(), lo, hi));
                 }
             }
         }
@@ -140,10 +229,16 @@ pub fn resolve_to_graphula_v1(input_path: &Path) -> Result<ResolvedGraph, String
     }
 
     if temp_needed {
-        let n = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let tmp = env::temp_dir().join(format!("graphula_ml_{}_{}.json", std::process::id(), n));
-        fs::write(&tmp, compiled_val.to_json_string())
-            .map_err(|e| format!("failed writing compiled temp graph: {}", e))?;
+        let dir = env::temp_dir();
+        let pid = std::process::id();
+        let payload = compiled_val.to_json_string();
+        let tmp = write_exclusive_temp_with(payload.as_bytes(), |_| {
+            dir.join(format!(
+                "graphula_ml_{}_{:016x}.json",
+                pid,
+                next_temp_nonce()
+            ))
+        })?;
         Ok(ResolvedGraph {
             path: tmp.clone(),
             graph_id,
@@ -202,6 +297,13 @@ pub fn audit_reward(
     circumstances: &[(String, String)],
     outputs: &[String],
 ) -> Result<JsonValue, String> {
+    for (k, _) in params {
+        validate_key("param", k)?;
+    }
+    for (k, _) in circumstances {
+        validate_key("circumstance", k)?;
+    }
+
     let resolved = resolve_to_graphula_v1(input_path)?;
     let eff_outputs: Vec<String> = if outputs.is_empty() {
         resolved.default_outputs.clone()
@@ -209,13 +311,25 @@ pub fn audit_reward(
         outputs.to_vec()
     };
 
-    // 1. Validate compiled graphula/v1 contract
+    // 1. Validate compiled graphula/v1 contract and assert valid == true
     let val_args = vec![
         "validate".to_string(),
         resolved.path.to_string_lossy().into_owned(),
         "--json".to_string(),
     ];
-    let _ = run_graphula_json(graphula_bin, &val_args)?;
+    let val_json = run_graphula_json(graphula_bin, &val_args)?;
+    let is_valid = val_json
+        .as_obj()
+        .ok()
+        .and_then(|m| m.get("valid"))
+        .and_then(|v| v.as_bool().ok())
+        .unwrap_or(false);
+    if !is_valid {
+        return Err(format!(
+            "graphula validate did not report valid=true for {}",
+            resolved.graph_id
+        ));
+    }
 
     // 2. Rank axes across declared bounded parameters
     let mut rank_args = vec![
@@ -351,6 +465,7 @@ pub fn mine_boundary(
     target_expr: &str,
     step: Option<&str>,
 ) -> Result<Vec<JsonValue>, String> {
+    validate_key("axis", axis)?;
     let resolved = resolve_to_graphula_v1(input_path)?;
     let (lo, hi) = resolved
         .declared_params
@@ -417,15 +532,29 @@ pub fn mine_boundary(
             fargs.push("--step".to_string());
             fargs.push(st.to_string());
         }
-        if let Some(cm) = rm.get("circumstances").and_then(|v| v.as_obj().ok()) {
-            for (k, v) in cm {
-                if let Ok(sv) = v.as_str() {
+        if let Some(circ_val) = rm.get("circumstances") {
+            if !matches!(circ_val, JsonValue::Null) {
+                let cm = circ_val.as_obj().map_err(|_| {
+                    format!("row '{}' 'circumstances' must be a JSON object", row_id)
+                })?;
+                for (k, v) in cm {
+                    validate_key("circumstance", k)?;
                     fargs.push("--circumstance".to_string());
-                    fargs.push(format!("{}={}", k, sv));
+                    match v {
+                        JsonValue::Null => fargs.push(format!("{}=missing", k)),
+                        JsonValue::Str(sv) => fargs.push(format!("{}={}", k, sv)),
+                        _ => {
+                            return Err(format!(
+                                "row '{}' circumstance '{}' must be a string or null",
+                                row_id, k
+                            ));
+                        }
+                    }
                 }
             }
         }
         for (k, v) in params_map {
+            validate_key("param", k)?;
             if k == axis {
                 continue;
             }
@@ -481,6 +610,7 @@ pub fn calibrate_scores(
     positive_label: &str,
     objective: &str,
 ) -> Result<JsonValue, String> {
+    validate_key("param", param)?;
     let resolved = resolve_to_graphula_v1(input_path)?;
     let targs = vec![
         "tune".to_string(),
@@ -497,7 +627,8 @@ pub fn calibrate_scores(
         objective.to_string(),
         "--json".to_string(),
     ];
-    let tune_json = run_graphula_json(graphula_bin, &targs)?;
+    // Exit code 2 from `graphula tune` denotes no feasible interval while emitting valid JSON (`best: null`).
+    let tune_json = run_graphula_json_with_codes(graphula_bin, &targs, &[0, 2])?;
     Ok(obj(vec![
         ("schema", jstr(CALIBRATE_SCHEMA_V1)),
         ("graph_id", jstr(&resolved.graph_id)),
