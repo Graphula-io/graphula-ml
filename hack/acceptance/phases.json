@@ -1,0 +1,23 @@
+{
+  "schema": "graphula.ml.phases/v1",
+  "phases": [
+    {
+      "id": "M0",
+      "title": "Exact Compilers & Scalar Gate",
+      "status": "done",
+      "gate": "hack/acceptance/m0.sh"
+    },
+    {
+      "id": "M1",
+      "title": "Reward Audit, Boundary Mining, Calibration & SDKs",
+      "status": "done",
+      "gate": "hack/acceptance/m1.sh"
+    },
+    {
+      "id": "M2",
+      "title": "Multi-Tree Ensemble Compiler",
+      "status": "planned",
+      "gate": "hack/acceptance/m2.sh"
+    }
+  ]
+}
