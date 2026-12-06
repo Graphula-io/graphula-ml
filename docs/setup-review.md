@@ -1,0 +1,17 @@
+# Setup Review — Graphula-ML
+
+- **Standard:** `method.programs` v1.1 (`mode: replicate-k3sm-before-customizing`)
+- **Pinned reference:** `k3sm-io/k3sm` commit `8429efe09bf880ac847df6a335db9f51022b8efe` (matched against sibling `Graphula-io/graphula` baseline)
+- **Last reconciled:** 2026-12-05
+- **Current setup verdict:** **baseline assembled** (local `M0`–`M1` compilers, live `graphula` integration, `CGO_ENABLED=0` Go SDK, thin Python wrapper, markframe README, and `sh hack/ci.sh` verified locally; public GitHub repository publication and first tagged release remain pending maintainer sign-off before claiming **baseline demonstrated**)
+
+## Baseline comparison record
+
+| Baseline responsibility | k3sm reference | Project artifact | Evidence / revision | Verdict | Gap or required difference |
+|---|---|---|---|---|---|
+| Public first-use path | `README.md` (`8429efe`) | [README.md](../README.md), [docs/user/quickstart.md](user/quickstart.md), [docs/user/limitations.md](user/limitations.md) | All 6 CLI subcommands verified live on `rlvr_code_reward.json`, `rlvr_scores_labeled.jsonl`, `risk_decision_tree.json`, and `tree_eval_rows.jsonl` (2026-12-05) | described | Pure GitHub markframe README with dark/light SVGs; public repo & tagged release pending publication |
+| Design and challenged assumptions | `docs/DESIGN.md` (`8429efe`) | [docs/DESIGN.md](DESIGN.md), [spec/graphula-ml-v1.md](../spec/graphula-ml-v1.md) | §1–§10 design doc + wire specs + open assumptions A1–A4 recorded | described | Independent external review pending publication |
+| Repository boundaries and contracts | `README.md` / `docs/DESIGN.md` §3 (`8429efe`) | Standalone zero-dep Rust workspace (`Cargo.toml`), [spec/graphula-ml-v1.md](../spec/graphula-ml-v1.md), [bindings/go/](../bindings/go/), [bindings/python/](../bindings/python/) | Clean process boundary to public `Graphula-io/graphula` (`graphula/v1`), zero private or third-party dependencies | demonstrated | Remote repository creation pending maintainer confirmation |
+| Roadmap → phases → gates | `ROADMAP.md`, `docs/PHASES.md`, `hack/acceptance/phases.json` (`8429efe`) + no-workflow policy | [ROADMAP.md](../ROADMAP.md), [docs/PHASES.md](PHASES.md), [hack/acceptance/phases.json](../hack/acceptance/phases.json), [hack/ci.sh](../hack/ci.sh) | `sh hack/ci.sh` verifies Rust fmt/clippy/test, Go fmt/vet/test, Python unittest, M0+M1 live acceptance, M2 honest skeleton exit 1, bidirectional phase parity, zero `.github/workflows/`, and DCO | demonstrated | M2 multi-tree ensemble compiler remains planned with unmet skeleton gate |
+| Contributor journey and governance | `CONTRIBUTING.md`, `GOVERNANCE.md`, `MAINTAINERS.md`, `DCO`, `CODE_OF_CONDUCT.md`, `SECURITY.md`, `.github/` (`8429efe`) | Matching root files + `.github/CODEOWNERS` and `.github/pull_request_template.md` | Local contributor gate verified offline with DCO-signed commits (`@VeronAImars`) | described | Remote GitHub PVR, secret scanning, and branch protection enabled on publication |
+| Release and documentation consistency | `CHANGELOG.md`, `ROADMAP.md`, `docs/user/limitations.md` (`8429efe`) | [CHANGELOG.md](../CHANGELOG.md), [ROADMAP.md](../ROADMAP.md), [docs/user/limitations.md](user/limitations.md) | Unreleased `v0.1.0-alpha.0` state recorded consistently across README, Cargo.toml, ROADMAP, CHANGELOG, PHASES, and limitations | described | First tagged release (`v0.1.0`) pending publication and M2 scoping |
