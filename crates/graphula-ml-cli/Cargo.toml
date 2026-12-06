@@ -1,0 +1,15 @@
+[package]
+name = "graphula-ml-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "CLI for auditing ML reward cliffs, calibrating model scores, compiling decision trees, and mining exact boundary examples via Graphula"
+
+[[bin]]
+name = "graphula-ml"
+path = "src/main.rs"
+
+[dependencies]
+graphula-ml-core = { path = "../graphula-ml-core" }

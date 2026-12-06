@@ -1,0 +1,13 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/graphula-ml-core",
+    "crates/graphula-ml-cli",
+]
+
+[workspace.package]
+version = "0.1.0-alpha.0"
+edition = "2021"
+license = "Apache-2.0"
+authors = ["VeronAImars"]
+repository = "https://github.com/Graphula-io/graphula-ml"
