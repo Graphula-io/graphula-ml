@@ -24,5 +24,5 @@
   <rect x="752.5" y="131.5" width="67" height="21" rx="10.5" fill="#111d3a" stroke="#243356"/>
   <text x="786.0" y="146" text-anchor="middle" fill="#f5b855" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="10.5" font-weight="600">PLANNED</text>
   <line x1="0" y1="162.75" x2="820" y2="162.75" stroke="#f1f5fb" stroke-opacity="0.72" stroke-width="1.5"/>
-  <text x="0" y="184" fill="#6d7fa3" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="10" letter-spacing="0.4">TABLE 1 — MILESTONE STATUS MIRRORED BY HACK/ACCEPTANCE/PHASES.JSON</text>
+  <text x="0" y="184" fill="#6d7fa3" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="10" letter-spacing="0.4">TABLE 1: MILESTONE STATUS MIRRORED BY HACK/ACCEPTANCE/PHASES.JSON</text>
 </svg>

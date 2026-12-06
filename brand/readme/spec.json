@@ -7,7 +7,7 @@
       "Exact auditing & calibration",
       "for ML rubrics and trees."
     ],
-    "subtitle": "Compile RLVR rubrics and decision trees into graphula/v1 — audit cliffs, mine boundaries, and calibrate without grid search.",
+    "subtitle": "Compile RLVR rubrics and decision trees into graphula/v1: audit cliffs, mine boundaries, and calibrate without grid search.",
     "chips": [
       { "label": "Zero-Dep Rust", "accent": "cyan" },
       { "label": "CGO_ENABLED=0 Go", "accent": "blue" },
@@ -17,7 +17,7 @@
       "title": "EXACT ML BRIDGE",
       "left": { "title": "ML SPEC", "sub": "tree / rubric" },
       "center": { "title": "COMPILE", "sub1": "zero-float", "sub2": "graphula/v1" },
-      "right": { "title": "VERIFY", "sub": "cliffs / tune" },
+      "right": { "title": "VERIFY", "sub": "exact IR" },
       "status": "M0-M1 verified  ·  graphula/v1",
       "status_accent": "teal",
       "status_pulse": true
@@ -64,7 +64,7 @@
       "type": "callout",
       "variant": "rule",
       "kind": "warning",
-      "title": "Pre-release v0.1.0-alpha.0 — M0 and M1 verified locally; M2 planned",
+      "title": "Pre-release v0.1.0-alpha.0: M0 and M1 verified locally; M2 planned",
       "lines": "Compilers, auditing, boundary mining, calibration, Go SDK, and Python sklearn tree export pass sh hack/ci.sh. Multi-tree GBDT/XGBoost ensembles (M2) are not yet implemented.",
       "cta": "LIMITATIONS ↗",
       "url": "docs/user/limitations.md"
@@ -74,7 +74,7 @@
       "variant": "schematic",
       "interactive": false,
       "title": "graphula-ml · exact ML/RLVR pipeline",
-      "caption": "FIG 1 — CLEAN PROCESS BOUNDARY OVER PUBLIC GRAPHULA/V1",
+      "caption": "FIG 1: CLEAN PROCESS BOUNDARY OVER PUBLIC GRAPHULA/V1",
       "nodes": [
         {
           "title": "ML SPECS",
@@ -114,7 +114,7 @@
       "title": "sh · graphula-ml verified session",
       "status": "EXIT 0 · VERIFIED",
       "status_accent": "teal",
-      "caption": "SESSION 1 — EXACT CLIFF AUDIT, RATIONAL BOUNDARY MINING & CONTINUOUS CALIBRATION",
+      "caption": "SESSION 1: EXACT CLIFF AUDIT, RATIONAL BOUNDARY MINING & CONTINUOUS CALIBRATION",
       "copy_fallback": false,
       "entries": [
         { "kind": "cmd", "text": "graphula-ml audit-reward fixtures/rlvr_code_reward.json", "note": "all 7 axes" },
@@ -130,7 +130,7 @@
     "milestones-table": {
       "type": "table",
       "variant": "booktabs",
-      "caption": "TABLE 1 — MILESTONE STATUS MIRRORED BY HACK/ACCEPTANCE/PHASES.JSON",
+      "caption": "TABLE 1: MILESTONE STATUS MIRRORED BY HACK/ACCEPTANCE/PHASES.JSON",
       "copy_fallback": false,
       "columns": [
         { "label": "Phase", "style": "mono" },

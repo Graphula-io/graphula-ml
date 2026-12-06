@@ -25,12 +25,12 @@ Instead of tuning post-model weights on a coarse grid or silently coercing missi
 - **Where every discontinuous reward cliff and label flip sits** across all declared bounded signals and tunables (`audit-reward`).
 - **Whether hard safety overrides genuinely neutralize numeric signals** (proving zero-influence axis pruning mathematically).
 - **The exact minimal-perturbation counterfactual boundary** for every failing or borderline evaluation record, plus integer/grid-snapped actionable hard negatives (`mine-boundary`).
-- **The exact continuous rational interval maximizing F1, precision, recall, accuracy, or cost** — without grid search and with explicit `unresolved` and `outsideScope` accounting (`calibrate`).
+- **The exact continuous rational interval maximizing F1, precision, recall, accuracy, or cost**, without grid search and with explicit `unresolved` and `outsideScope` accounting (`calibrate`).
 
 <!-- markframe:block:prerelease-notice:start -->
 <p align="center">
   <a href="docs/user/limitations.md">
-    <picture><source media="(prefers-color-scheme: light)" srcset="./assets/callout-prerelease-notice-light.svg"/><img src="./assets/callout-prerelease-notice.svg" width="100%" alt="WARNING: Pre-release v0.1.0-alpha.0 — M0 and M1 verified locally; M2 planned"/></picture>
+    <picture><source media="(prefers-color-scheme: light)" srcset="./assets/callout-prerelease-notice-light.svg"/><img src="./assets/callout-prerelease-notice.svg" width="100%" alt="WARNING: Pre-release v0.1.0-alpha.0: M0 and M1 verified locally; M2 planned"/></picture>
   </a>
 </p>
 <!-- markframe:block:prerelease-notice:end -->
@@ -47,7 +47,7 @@ Graphula-ML enforces a strict process and schema boundary against public `Graphu
 
 - **Zero external runtime dependencies:** `graphula-ml-core`, `graphula-ml-cli`, `bindings/go` (`CGO_ENABLED=0`), and `bindings/python` use standard libraries only.
 - **Fail-closed exact scalars:** Raw IEEE-754 JSON floats (`0.5`, `50.5`, `1e-3`), zero denominators, and scientific notation are rejected at parse time so rounding drift cannot enter compiled `graphula/v1` graphs.
-- **Explicit epistemic states:** Missing required signals evaluate to `unresolved` and ungraded/out-of-domain records evaluate to `outside_scope` — never coerced to `0` or `"fail"`.
+- **Explicit epistemic states:** Missing required signals (`null` in JSONL) evaluate to `unresolved` and ungraded/out-of-domain records evaluate to `outside_scope`, never coerced to `0` or `"fail"`.
 
 See [spec/graphula-ml-v1.md](spec/graphula-ml-v1.md) for wire schemas and [docs/DESIGN.md](docs/DESIGN.md) for architecture and challenged assumptions.
 
@@ -55,7 +55,7 @@ See [spec/graphula-ml-v1.md](spec/graphula-ml-v1.md) for wire schemas and [docs/
 
 <!-- markframe:block:tour-terminal:start -->
 <p align="center">
-  <picture><source media="(prefers-color-scheme: light)" srcset="./assets/code-tour-terminal-light.svg"/><img src="./assets/code-tour-terminal.svg" width="100%" alt="SESSION 1 — EXACT CLIFF AUDIT, RATIONAL BOUNDARY MINING &amp; CONTINUOUS CALIBRATION"/></picture>
+  <picture><source media="(prefers-color-scheme: light)" srcset="./assets/code-tour-terminal-light.svg"/><img src="./assets/code-tour-terminal.svg" width="100%" alt="SESSION 1: EXACT CLIFF AUDIT, RATIONAL BOUNDARY MINING &amp; CONTINUOUS CALIBRATION"/></picture>
 </p>
 <!-- markframe:block:tour-terminal:end -->
 
@@ -187,7 +187,7 @@ graphula validate /tmp/risk_tree.json --json
 
 ## SDKs
 
-### Primary SDK — Go (`bindings/go`, stdlib-only, `CGO_ENABLED=0`)
+### Primary SDK: Go (`bindings/go`, stdlib-only, `CGO_ENABLED=0`)
 
 ```go
 client := graphulaml.NewClient("") // uses GRAPHULA_ML_BIN or "graphula-ml" on PATH
@@ -202,7 +202,7 @@ cal, err := client.Calibrate(
 // cal.Tune.Best.Interval == "[60, 480/7)", cal.Tune.Best.F1 == "1"
 ```
 
-### Secondary Helper — Python (`bindings/python`, stdlib-only + sklearn tree export)
+### Secondary Helper: Python (`bindings/python`, stdlib-only + sklearn tree export)
 
 ```python
 from graphula_ml import GraphulaMLClient, export_sklearn_tree
@@ -220,7 +220,7 @@ spec = export_sklearn_tree(
 
 <!-- markframe:block:milestones-table:start -->
 <p align="center">
-  <picture><source media="(prefers-color-scheme: light)" srcset="./assets/table-milestones-table-light.svg"/><img src="./assets/table-milestones-table.svg" width="100%" alt="TABLE 1 — MILESTONE STATUS MIRRORED BY HACK/ACCEPTANCE/PHASES.JSON"/></picture>
+  <picture><source media="(prefers-color-scheme: light)" srcset="./assets/table-milestones-table-light.svg"/><img src="./assets/table-milestones-table.svg" width="100%" alt="TABLE 1: MILESTONE STATUS MIRRORED BY HACK/ACCEPTANCE/PHASES.JSON"/></picture>
 </p>
 <!-- markframe:block:milestones-table:end -->
 
@@ -236,4 +236,4 @@ See [docs/user/quickstart.md](docs/user/quickstart.md), [docs/user/limitations.m
 
 ## License
 
-Apache License, Version 2.0 — see [LICENSE](LICENSE) and [NOTICE](NOTICE).
+Apache License, Version 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).

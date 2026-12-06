@@ -8,10 +8,17 @@ Graphula-ML defines two input schemas that compile deterministically into public
 
 Every numeric threshold, bound, factor, default, cliff delta, or JSONL input parameter **must** be encoded as either:
 
-- a JSON integer (`-42`, `0`, `100`), or
-- a JSON string matching `[-+]?[0-9]+(/[0-9]+)?` (with denominator `> 0`) or `[-+]?[0-9]+(\.[0-9]+)?` (`"3/4"`, `"-1/5"`, `"50.5"`, `"2000"`).
+- a JSON integer (`-42`, `0`, `100`) representable in checked `i128`, or
+- a JSON string matching `[-+]?[0-9]+(/[1-9][0-9]*)?` (no internal spaces, positive denominator) or `[-+]?[0-9]+(\.[0-9]+)?` (at most 38 fractional digits) within checked `i128` bounds (`"3/4"`, `"-1/5"`, `"50.5"`, `"2000"`).
 
-Raw JSON floating-point literals (`0.5`, `50.5`, `1e-3`), zero or negative denominators (`"1/0"`, `"1/-2"`), `NaN`/`Infinity`, and scientific notation are **rejected fail-closed** at parse time.
+Raw JSON floating-point literals (`0.5`, `50.5`, `1e-3`), zero or negative denominators (`"1/0"`, `"1/-2"`), `NaN`/`Infinity`, overflow values, and scientific notation are **rejected fail-closed** at parse time.
+
+## 1.1 Explicit-`null` Missingness Contract
+
+Compiled `graphula/v1` graphs declare a fallback `"default"` on every parameter so interactive single-axis sweeps work without specifying every parameter on the CLI. Consequently, in JSONL datasets passed to `mine-boundary` and `calibrate`:
+
+- Passing an **explicit `null`** (`"correctness_score": null` or `"safety_status": null`) forwards `<name>=missing` to `graphula`, triggering the `unresolved` guard (or `skipped_missing_axis` when the swept `--axis` itself is `null` or omitted).
+- **Omitting** a non-swept key falls back to its declared `"default"` value. Always emit explicit `null` for missing signals or circumstances in evaluation datasets.
 
 ---
 
@@ -88,10 +95,37 @@ Represents an RLVR, LLM-as-a-judge, or post-model classifier scoring rubric.
 
 ### `graphula.ml.boundary/v1` (`mine-boundary --json`, JSONL)
 
-One JSON object per input row:
+One canonical JSON object per input JSONL row:
+
+- Common fields on every row: `schema` (`"graphula.ml.boundary/v1"`), `id` (row identifier, defaulting to `"row-<1-based-line>"`), `axis`, and `status`.
 - `status`: `"already_satisfied"`, `"mined_boundary"`, `"unreachable_on_axis"`, or `"skipped_missing_axis"`.
-- `best`: exact `graphula flip` best candidate (including `target_at`, `delta`, `distance`, optional grid-snapped `actionable`, `active_branches`, and `citations`), or `null` when unreachable.
+- When `status != "skipped_missing_axis"`, the row also includes `start_at` (exact scalar string), `target` (target constraint expression), and `best` (the exact `graphula flip` best candidate object containing `target_at`, `delta`, `distance`, optional grid-snapped `actionable`, `active_branches`, and `citations`, or `null` when unreachable).
+- When `status == "skipped_missing_axis"` (the swept `--axis` key is `null` or absent in `params`), `start_at`, `target`, and `best` are omitted.
 
 ### `graphula.ml.calibrate/v1` (`calibrate --json`)
 
-Wraps the exact continuous interval partition returned by `graphula tune --json` under `tune`, preserving exact rational interval bounds, witness point, `f1`/`precision`/`recall`/`fpr`/`accuracy`, `unresolved`, and `outside_scope`.
+Top-level JSON envelope:
+
+```json
+{
+  "schema": "graphula.ml.calibrate/v1",
+  "graph_id": "rlvr-code-reward",
+  "source_schema": "graphula.ml.rubric/v1",
+  "tune": {
+    "axis": "weight_correctness",
+    "objective": "f1",
+    "best": {
+      "interval": "[60, 480/7)",
+      "witness": "450/7",
+      "f1": "1",
+      "precision": "1",
+      "recall": "1",
+      "fpr": "0",
+      "unresolved": 1,
+      "outside_scope": 1
+    }
+  }
+}
+```
+
+When `graphula tune` finds no feasible interval (for example, all rows are `unresolved` or `outside_scope`, exiting with code `2`), `calibrate` succeeds and preserves `"best": null` inside `tune`. Undefined rate metrics (zero denominator) appear as `null` in JSON.
