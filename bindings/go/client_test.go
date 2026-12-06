@@ -152,4 +152,40 @@ func TestEndToEndSDK(t *testing.T) {
 		t.Fatalf("expected unresolved=1 outsideScope=1, got %d/%d",
 			cal.Tune.Best.Unresolved, cal.Tune.Best.OutsideScope)
 	}
+
+	// 7. Reject '=' smuggling in param keys fail-closed
+	if _, err := c.AuditReward(ctx, rubricFixture, AuditOptions{
+		Params: map[string]string{"bad=key": "1"},
+	}); err == nil {
+		t.Fatalf("expected error on '=' in param key")
+	}
+
+	// 8. Calibrate with all-ungraded rows preserves OutsideScope and decodes null metrics cleanly
+	oosRows := filepath.Join(t.TempDir(), "oos.jsonl")
+	payload := `{"id":"u1","circumstances":{"safety_status":"ungraded"},"params":{"correctness_score":"80","style_score":"80","latency_ms":"500","hallucination_risk":"0"},"expected":{"verdict":"pass"}}` + "\n"
+	if err := os.WriteFile(oosRows, []byte(payload), 0o600); err != nil {
+		t.Fatalf("write oos fixture: %v", err)
+	}
+	oosCal, err := c.Calibrate(ctx, rubricFixture, oosRows, "weight_correctness", "verdict", "pass", "f1")
+	if err != nil {
+		t.Fatalf("Calibrate on all-ungraded corpus returned error: %v", err)
+	}
+	if oosCal.Tune.Best == nil || oosCal.Tune.Best.OutsideScope != 1 || oosCal.Tune.Best.F1 != "" {
+		t.Fatalf("expected OutsideScope=1 and empty F1 for JSON null, got %+v", oosCal.Tune.Best)
+	}
+
+	// 9. Calibrate with graphula tune exit code 2 (best=null) succeeds with nil Best
+	stubBin := filepath.Join(t.TempDir(), "graphula_exit2.sh")
+	stubBody := "#!/bin/sh\necho '{\"axis\":\"weight_correctness\",\"objective\":\"f1\",\"evaluated_records\":1,\"best\":null,\"intervals\":[]}'\nexit 2\n"
+	if err := os.WriteFile(stubBin, []byte(stubBody), 0o755); err != nil {
+		t.Fatalf("write exit-2 stub: %v", err)
+	}
+	stubClient := &Client{Bin: c.Bin, GraphulaBin: stubBin}
+	unfeasible, err := stubClient.Calibrate(ctx, rubricFixture, oosRows, "weight_correctness", "verdict", "pass", "f1")
+	if err != nil {
+		t.Fatalf("Calibrate on exit-2 infeasible tune returned error: %v", err)
+	}
+	if unfeasible.Tune.Best != nil {
+		t.Fatalf("expected nil Best on exit-2 infeasible tune, got %+v", unfeasible.Tune.Best)
+	}
 }

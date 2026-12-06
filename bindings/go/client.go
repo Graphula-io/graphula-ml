@@ -76,6 +76,7 @@ type BoundaryResult struct {
 }
 
 // TuneInterval describes one exact rational optimal interval from graphula tune.
+// Rate metrics (F1, Precision, Recall, FPR, Accuracy) decode to "" when undefined (JSON null).
 type TuneInterval struct {
 	Interval     string `json:"interval"`
 	Witness      string `json:"witness"`
@@ -154,13 +155,29 @@ func (c *Client) CompileRubric(ctx context.Context, rubricPath string) (json.Raw
 	return raw, nil
 }
 
+func validateKey(kind, key string) error {
+	if strings.TrimSpace(key) == "" {
+		return fmt.Errorf("%s key must not be empty", kind)
+	}
+	if strings.Contains(key, "=") {
+		return fmt.Errorf("%s key %q must not contain '='", kind, key)
+	}
+	return nil
+}
+
 // AuditReward audits a rubric, decision tree, or graphula/v1 graph for reward cliffs and pruned axes.
 func (c *Client) AuditReward(ctx context.Context, inputPath string, opts AuditOptions) (*AuditReport, error) {
 	args := []string{"audit-reward", inputPath}
 	for _, k := range sortedKeys(opts.Params) {
+		if err := validateKey("param", k); err != nil {
+			return nil, err
+		}
 		args = append(args, "--param", fmt.Sprintf("%s=%s", k, opts.Params[k]))
 	}
 	for _, k := range sortedKeys(opts.Circumstances) {
+		if err := validateKey("circumstance", k); err != nil {
+			return nil, err
+		}
 		args = append(args, "--circumstance", fmt.Sprintf("%s=%s", k, opts.Circumstances[k]))
 	}
 	for _, o := range opts.Outputs {
@@ -190,6 +207,9 @@ func (c *Client) MineBoundary(
 	targetExpr string,
 	step string,
 ) ([]BoundaryResult, error) {
+	if err := validateKey("axis", axis); err != nil {
+		return nil, err
+	}
 	args := []string{
 		"mine-boundary", inputPath,
 		"--input", rowsPath,
@@ -237,6 +257,9 @@ func (c *Client) Calibrate(
 	positiveLabel string,
 	objective string,
 ) (*CalibrateReport, error) {
+	if err := validateKey("param", param); err != nil {
+		return nil, err
+	}
 	if objective == "" {
 		objective = "f1"
 	}

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from decimal import Decimal
 import json
 import os
 from pathlib import Path
@@ -9,7 +10,7 @@ import tempfile
 from types import SimpleNamespace
 import unittest
 
-from graphula_ml import GraphulaMLClient, export_sklearn_tree
+from graphula_ml import GraphulaMLClient, _exact_scalar_str, export_sklearn_tree
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -40,9 +41,83 @@ def _resolve_bins() -> tuple[str, str]:
 
 
 class GraphulaMLPythonTest(unittest.TestCase):
+    def test_exact_scalar_str_preserves_tiny_floats_and_rejects_bad_strings(self) -> None:
+        self.assertEqual(_exact_scalar_str(1e-7), "0.0000001")
+        self.assertEqual(_exact_scalar_str(Decimal("0.0000000125")), "0.0000000125")
+        self.assertEqual(_exact_scalar_str("3/4"), "3/4")
+        for bad in ("1e-3", "NaN", "1/0", "1 / +2", "", "abc"):
+            with self.assertRaises(ValueError, msg=f"expected rejection for {bad!r}"):
+                _exact_scalar_str(bad)
+
+    def test_export_sklearn_tree_flat_1d_leaf_and_regressor(self) -> None:
+        # Flat 1D class array must pick index 2 ('block'), not collapse to index 0 ('allow')
+        flat_tree = SimpleNamespace(
+            children_left=[-1],
+            children_right=[-1],
+            feature=[-2],
+            threshold=[-2.0],
+            value=[[0.0, 0.0, 10.0]],
+        )
+        spec = export_sklearn_tree(
+            SimpleNamespace(tree_=flat_tree),
+            feature_names=["x"],
+            feature_bounds={"x": (0, 100, 50)},
+            class_names=["allow", "review", "block"],
+            tree_id="flat-leaf-tree",
+        )
+        self.assertEqual(spec["root"]["leaf"], "block")
+
+        # Regressor preserves exact Decimal leaf without float coercion
+        reg_tree = SimpleNamespace(
+            children_left=[1, -1, -1],
+            children_right=[2, -1, -1],
+            feature=[0, -2, -2],
+            threshold=[1e-7, -2.0, -2.0],
+            value=[[Decimal("0.1")], [Decimal("0.1234567890123456789")], [Decimal("9.5")]],
+        )
+        reg_spec = export_sklearn_tree(
+            SimpleNamespace(tree_=reg_tree),
+            feature_names=["x"],
+            feature_bounds={"x": (0, 10, 1)},
+            class_names=None,
+            tree_id="exact-regressor",
+        )
+        self.assertEqual(reg_spec["output_type"], "num")
+        self.assertEqual(reg_spec["root"]["threshold"], "0.0000001")
+        self.assertEqual(reg_spec["root"]["left"]["leaf"], "0.1234567890123456789")
+
+    def test_export_sklearn_tree_rejects_cycles_and_bad_children(self) -> None:
+        cyclic_tree = SimpleNamespace(
+            children_left=[1, 0],
+            children_right=[1, 0],
+            feature=[0, 0],
+            threshold=[5.0, 5.0],
+            value=[[[1.0, 0.0]], [[0.0, 1.0]]],
+        )
+        with self.assertRaises(ValueError):
+            export_sklearn_tree(
+                SimpleNamespace(tree_=cyclic_tree),
+                feature_names=["x"],
+                feature_bounds={"x": (0, 10, 5)},
+                class_names=["a", "b"],
+            )
+
+        bad_child = SimpleNamespace(
+            children_left=[-1],
+            children_right=[0],
+            feature=[0],
+            threshold=[5.0],
+            value=[[[1.0, 0.0]]],
+        )
+        with self.assertRaises(ValueError):
+            export_sklearn_tree(
+                SimpleNamespace(tree_=bad_child),
+                feature_names=["x"],
+                feature_bounds={"x": (0, 10, 5)},
+                class_names=["a", "b"],
+            )
+
     def test_export_sklearn_tree_and_compile(self) -> None:
-        # Mock fitted sklearn DecisionTreeClassifier.tree_ structure:
-        # node 0: x <= 50.5 -> left=1 (leaf: allow), right=2 (y <= 25.0 -> 3 block, 4 review)
         mock_tree = SimpleNamespace(
             children_left=[1, -1, 3, -1, -1],
             children_right=[2, -1, 4, -1, -1],
@@ -111,6 +186,10 @@ class GraphulaMLPythonTest(unittest.TestCase):
         )
         self.assertEqual(cal["tune"]["best"]["interval"], "[60, 480/7)")
         self.assertEqual(cal["tune"]["best"]["f1"], "1")
+
+        # Key with '=' is rejected fail-closed
+        with self.assertRaises(ValueError):
+            client.audit_reward(rubric, params={"bad=key": "1"})
 
 
 if __name__ == "__main__":
