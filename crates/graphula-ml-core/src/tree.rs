@@ -3,9 +3,10 @@
 //! into exact, zero-float `graphula/v1` formula graphs with explicit missing-feature
 //! `unresolved` guards and leaf provenance.
 
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::json::{jstr, obj, JsonError, JsonValue};
+use crate::json::{compare_exact_scalars, jstr, obj, JsonError, JsonValue};
 
 pub const TREE_SCHEMA_V1: &str = "graphula.ml.tree/v1";
 pub const GRAPHULA_SCHEMA_V1: &str = "graphula/v1";
@@ -61,7 +62,7 @@ pub fn parse_tree_spec(val: &JsonValue) -> Result<TreeSpec, JsonError> {
             schema, TREE_SCHEMA_V1
         )));
     }
-    let id = req_str(m, "id")?.to_string();
+    let id = req_non_empty_str(m, "id")?.to_string();
     let title = m
         .get("title")
         .map(|v| v.as_str())
@@ -101,7 +102,13 @@ pub fn parse_tree_spec(val: &JsonValue) -> Result<TreeSpec, JsonError> {
     let mut feat_names = BTreeSet::new();
     for item in feat_arr {
         let fm = item.as_obj()?;
-        let name = req_str(fm, "name")?.to_string();
+        let name = req_non_empty_str(fm, "name")?.to_string();
+        if name.contains('=') {
+            return Err(JsonError(format!(
+                "feature '{}' must not contain '='",
+                name
+            )));
+        }
         if !feat_names.insert(name.clone()) {
             return Err(JsonError(format!("duplicate feature '{}'", name)));
         }
@@ -119,6 +126,12 @@ pub fn parse_tree_spec(val: &JsonValue) -> Result<TreeSpec, JsonError> {
             .get("max")
             .ok_or_else(|| JsonError(format!("feature '{}' missing 'max'", name)))?
             .as_exact_scalar_str()?;
+        if compare_exact_scalars(&min, &max)? == Ordering::Greater {
+            return Err(JsonError(format!(
+                "feature '{}' has min ({}) > max ({})",
+                name, min, max
+            )));
+        }
         let default = fm
             .get("default")
             .ok_or_else(|| JsonError(format!("feature '{}' missing 'default'", name)))?
@@ -136,6 +149,7 @@ pub fn parse_tree_spec(val: &JsonValue) -> Result<TreeSpec, JsonError> {
         .get("root")
         .ok_or_else(|| JsonError("missing 'root'".to_string()))?;
     let mut split_counter = 0usize;
+    let mut leaf_counter = 0usize;
     let mut leaf_ids = BTreeSet::new();
     let root = parse_tree_node(
         root_val,
@@ -143,6 +157,7 @@ pub fn parse_tree_spec(val: &JsonValue) -> Result<TreeSpec, JsonError> {
         output_kind,
         &feat_names,
         &mut split_counter,
+        &mut leaf_counter,
         &mut leaf_ids,
     )?;
 
@@ -162,6 +177,7 @@ fn parse_tree_node(
     output_kind: OutputKind,
     feat_names: &BTreeSet<String>,
     split_counter: &mut usize,
+    leaf_counter: &mut usize,
     leaf_ids: &mut BTreeSet<String>,
 ) -> Result<TreeNode, JsonError> {
     if depth > MAX_TREE_DEPTH {
@@ -172,17 +188,33 @@ fn parse_tree_node(
     }
     let m = val.as_obj()?;
     if let Some(leaf_val) = m.get("leaf") {
-        let id = m
-            .get("id")
-            .map(|v| v.as_str())
-            .transpose()?
-            .map(|s| s.to_string())
-            .unwrap_or_else(|| format!("leaf_{}", leaf_ids.len() + 1));
+        let id = match m.get("id") {
+            Some(v) => {
+                let s = v.as_str()?;
+                if s.trim().is_empty() {
+                    return Err(JsonError("leaf 'id' must not be empty".to_string()));
+                }
+                s.to_string()
+            }
+            None => loop {
+                *leaf_counter += 1;
+                let cand = format!("leaf_{}", *leaf_counter);
+                if !leaf_ids.contains(&cand) {
+                    break cand;
+                }
+            },
+        };
         if !leaf_ids.insert(id.clone()) {
             return Err(JsonError(format!("duplicate leaf id '{}'", id)));
         }
         let value = match output_kind {
-            OutputKind::Sym => leaf_val.as_str()?.to_string(),
+            OutputKind::Sym => {
+                let s = leaf_val.as_str()?;
+                if s.trim().is_empty() {
+                    return Err(JsonError(format!("leaf '{}' symbol must not be empty", id)));
+                }
+                s.to_string()
+            }
             OutputKind::Num => leaf_val.as_exact_scalar_str()?,
         };
         return Ok(TreeNode::Leaf { id, value });
@@ -231,6 +263,7 @@ fn parse_tree_node(
         output_kind,
         feat_names,
         split_counter,
+        leaf_counter,
         leaf_ids,
     )?;
     let right = parse_tree_node(
@@ -239,6 +272,7 @@ fn parse_tree_node(
         output_kind,
         feat_names,
         split_counter,
+        leaf_counter,
         leaf_ids,
     )?;
     Ok(TreeNode::Split {
@@ -290,7 +324,7 @@ pub fn compile_tree_to_graphula_v1(spec: &TreeSpec) -> JsonValue {
     let pred_body = compile_node(&spec.root, spec.output_kind, false);
     let pred_expr = obj(vec![
         ("op", jstr("when")),
-        ("label", jstr("features_present")),
+        ("label", jstr("features_missing")),
         ("cond", missing_cond.clone()),
         (
             "then",
@@ -305,7 +339,7 @@ pub fn compile_tree_to_graphula_v1(spec: &TreeSpec) -> JsonValue {
     let leaf_body = compile_node(&spec.root, OutputKind::Sym, true);
     let leaf_expr = obj(vec![
         ("op", jstr("when")),
-        ("label", jstr("leaf_features_present")),
+        ("label", jstr("leaf_features_missing")),
         ("cond", missing_cond),
         (
             "then",
@@ -403,4 +437,15 @@ fn req_str<'a>(m: &'a BTreeMap<String, JsonValue>, key: &str) -> Result<&'a str,
     m.get(key)
         .ok_or_else(|| JsonError(format!("missing '{}'", key)))?
         .as_str()
+}
+
+fn req_non_empty_str<'a>(
+    m: &'a BTreeMap<String, JsonValue>,
+    key: &str,
+) -> Result<&'a str, JsonError> {
+    let s = req_str(m, key)?;
+    if s.trim().is_empty() {
+        return Err(JsonError(format!("'{}' must not be empty", key)));
+    }
+    Ok(s)
 }

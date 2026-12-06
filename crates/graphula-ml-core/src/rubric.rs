@@ -3,9 +3,10 @@
 //! Compiles weighted model signals, discontinuous bonus/penalty reward cliffs,
 //! hard safety overrides, and pass/review/fail cutoffs into exact `graphula/v1` graphs.
 
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::json::{jstr, obj, JsonError, JsonValue};
+use crate::json::{compare_exact_scalars, jstr, obj, JsonError, JsonValue};
 use crate::tree::GRAPHULA_SCHEMA_V1;
 
 pub const RUBRIC_SCHEMA_V1: &str = "graphula.ml.rubric/v1";
@@ -94,7 +95,7 @@ pub fn parse_rubric_spec(val: &JsonValue) -> Result<RubricSpec, JsonError> {
             schema, RUBRIC_SCHEMA_V1
         )));
     }
-    let id = req_str(m, "id")?.to_string();
+    let id = req_non_empty_str(m, "id")?.to_string();
     let title = m
         .get("title")
         .map(|v| v.as_str())
@@ -117,6 +118,12 @@ pub fn parse_rubric_spec(val: &JsonValue) -> Result<RubricSpec, JsonError> {
         .map(|v| v.as_exact_scalar_str())
         .transpose()?
         .unwrap_or_else(|| "100".to_string());
+    if compare_exact_scalars(&score_min, &score_max)? == Ordering::Greater {
+        return Err(JsonError(format!(
+            "score_min ({}) must be <= score_max ({})",
+            score_min, score_max
+        )));
+    }
 
     let mut all_params = BTreeSet::new();
     let signals = parse_param_list(m, "signals", true, &mut all_params)?;
@@ -134,7 +141,13 @@ pub fn parse_rubric_spec(val: &JsonValue) -> Result<RubricSpec, JsonError> {
     if let Some(cv) = m.get("circumstances") {
         for item in cv.as_arr()? {
             let cm = item.as_obj()?;
-            let name = req_str(cm, "name")?.to_string();
+            let name = req_non_empty_str(cm, "name")?.to_string();
+            if name.contains('=') {
+                return Err(JsonError(format!(
+                    "circumstance '{}' must not contain '='",
+                    name
+                )));
+            }
             if circ_map.contains_key(&name) {
                 return Err(JsonError(format!("duplicate circumstance '{}'", name)));
             }
@@ -152,7 +165,18 @@ pub fn parse_rubric_spec(val: &JsonValue) -> Result<RubricSpec, JsonError> {
             let mut vset = BTreeSet::new();
             for v in vals_arr {
                 let s = v.as_str()?.to_string();
-                vset.insert(s.clone());
+                if s.trim().is_empty() {
+                    return Err(JsonError(format!(
+                        "circumstance '{}' contains empty value",
+                        name
+                    )));
+                }
+                if !vset.insert(s.clone()) {
+                    return Err(JsonError(format!(
+                        "circumstance '{}' contains duplicate value '{}'",
+                        name, s
+                    )));
+                }
                 vals.push(s);
             }
             let def = req_str(cm, "default")?.to_string();
@@ -188,6 +212,12 @@ pub fn parse_rubric_spec(val: &JsonValue) -> Result<RubricSpec, JsonError> {
                     nm
                 )));
             }
+        }
+        if weight_param == signal_a || weight_param == signal_b {
+            return Err(JsonError(format!(
+                "blend weight_param '{}' must be distinct from signal_a ('{}') and signal_b ('{}')",
+                weight_param, signal_a, signal_b
+            )));
         }
         Some(BlendSpec {
             weight_param,
@@ -264,10 +294,14 @@ pub fn parse_rubric_spec(val: &JsonValue) -> Result<RubricSpec, JsonError> {
     }
 
     let mut overrides = Vec::new();
+    let mut override_names = BTreeSet::new();
     if let Some(ov) = m.get("overrides") {
         for item in ov.as_arr()? {
             let om = item.as_obj()?;
-            let name = req_str(om, "name")?.to_string();
+            let name = req_non_empty_str(om, "name")?.to_string();
+            if !override_names.insert(name.clone()) {
+                return Err(JsonError(format!("duplicate override '{}'", name)));
+            }
             let circumstance = req_str(om, "circumstance")?.to_string();
             let value = req_str(om, "value")?.to_string();
             let outside_scope = om
@@ -366,7 +400,10 @@ fn parse_param_list(
     let mut out = Vec::with_capacity(arr.len());
     for item in arr {
         let pm = item.as_obj()?;
-        let name = req_str(pm, "name")?.to_string();
+        let name = req_non_empty_str(pm, "name")?.to_string();
+        if name.contains('=') {
+            return Err(JsonError(format!("param '{}' must not contain '='", name)));
+        }
         if !seen.insert(name.clone()) {
             return Err(JsonError(format!("duplicate param '{}'", name)));
         }
@@ -384,6 +421,12 @@ fn parse_param_list(
             .get("max")
             .ok_or_else(|| JsonError(format!("param '{}' missing 'max'", name)))?
             .as_exact_scalar_str()?;
+        if compare_exact_scalars(&min, &max)? == Ordering::Greater {
+            return Err(JsonError(format!(
+                "param '{}' has min ({}) > max ({})",
+                name, min, max
+            )));
+        }
         let default = pm
             .get("default")
             .ok_or_else(|| JsonError(format!("param '{}' missing 'default'", name)))?
@@ -582,8 +625,13 @@ pub fn compile_rubric_to_graphula_v1(spec: &RubricSpec) -> JsonValue {
         ("expr", raw_sum),
     ]);
 
-    // Guard with missing required signals -> unresolved
-    let req_signals: Vec<&SignalSpec> = spec.signals.iter().filter(|s| s.required).collect();
+    // Guard with missing required signals or required tunables -> unresolved
+    let req_signals: Vec<&SignalSpec> = spec
+        .signals
+        .iter()
+        .chain(spec.tunables.iter())
+        .filter(|s| s.required)
+        .collect();
     let with_missing = if req_signals.is_empty() {
         clamped
     } else {
@@ -610,7 +658,7 @@ pub fn compile_rubric_to_graphula_v1(spec: &RubricSpec) -> JsonValue {
         };
         obj(vec![
             ("op", jstr("when")),
-            ("label", jstr("required_signals_present")),
+            ("label", jstr("required_signals_missing")),
             ("cond", miss_cond),
             (
                 "then",
@@ -776,4 +824,15 @@ fn req_str<'a>(m: &'a BTreeMap<String, JsonValue>, key: &str) -> Result<&'a str,
     m.get(key)
         .ok_or_else(|| JsonError(format!("missing '{}'", key)))?
         .as_str()
+}
+
+fn req_non_empty_str<'a>(
+    m: &'a BTreeMap<String, JsonValue>,
+    key: &str,
+) -> Result<&'a str, JsonError> {
+    let s = req_str(m, key)?;
+    if s.trim().is_empty() {
+        return Err(JsonError(format!("'{}' must not be empty", key)));
+    }
+    Ok(s)
 }
