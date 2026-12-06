@@ -1,0 +1,150 @@
+{
+  "palette": "spectral-navy",
+  "light_palette": "warm-paper",
+  "hero": {
+    "eyebrow": "GRAPHULA-IO  ·  APACHE-2.0  ·  v0.1.0-alpha.0",
+    "headline": [
+      "Exact auditing & calibration",
+      "for ML rubrics and trees."
+    ],
+    "subtitle": "Compile RLVR rubrics and decision trees into graphula/v1 — audit cliffs, mine boundaries, and calibrate without grid search.",
+    "chips": [
+      { "label": "Zero-Dep Rust", "accent": "cyan" },
+      { "label": "CGO_ENABLED=0 Go", "accent": "blue" },
+      { "label": "Exact Rationals", "accent": "teal" }
+    ],
+    "schematic": {
+      "title": "EXACT ML BRIDGE",
+      "left": { "title": "ML SPEC", "sub": "tree / rubric" },
+      "center": { "title": "COMPILE", "sub1": "zero-float", "sub2": "graphula/v1" },
+      "right": { "title": "VERIFY", "sub": "cliffs / tune" },
+      "status": "M0-M1 verified  ·  graphula/v1",
+      "status_accent": "teal",
+      "status_pulse": true
+    }
+  },
+  "nav": [
+    { "label": "Architecture", "url": "#architecture", "accent": "cyan" },
+    { "label": "60-Second Tour", "url": "#60-second-tour", "accent": "blue" },
+    { "label": "SDKs", "url": "#sdks", "accent": "teal" },
+    { "label": "Roadmap", "url": "#roadmap", "accent": "violet" },
+    { "label": "Design Doc", "url": "docs/DESIGN.md", "accent": "amber" }
+  ],
+  "stats": {
+    "eyebrow": "VERIFIED ON SYNTHETIC RLVR & TREE FIXTURES  ·  sh hack/ci.sh",
+    "items": [
+      {
+        "label": "RUNTIME DEPS",
+        "value": "0",
+        "detail": "Rust, Go & Python stdlib",
+        "accent": "cyan"
+      },
+      {
+        "label": "RLVR AUDIT",
+        "value": "2 + 8",
+        "detail": "2 cliffs · 8 label flips",
+        "accent": "amber"
+      },
+      {
+        "label": "EXACT CALIBRATE",
+        "value": "[60, 480/7)",
+        "detail": "F1 = 1 · zero grid search",
+        "accent": "teal"
+      },
+      {
+        "label": "SAFETY PRUNE",
+        "value": "7 / 7",
+        "detail": "Zero-influence axes proved",
+        "accent": "violet"
+      }
+    ]
+  },
+  "blocks": {
+    "prerelease-notice": {
+      "type": "callout",
+      "variant": "rule",
+      "kind": "warning",
+      "title": "Pre-release v0.1.0-alpha.0 — M0 and M1 verified locally; M2 planned",
+      "lines": "Compilers, auditing, boundary mining, calibration, Go SDK, and Python sklearn tree export pass sh hack/ci.sh. Multi-tree GBDT/XGBoost ensembles (M2) are not yet implemented.",
+      "cta": "LIMITATIONS ↗",
+      "url": "docs/user/limitations.md"
+    },
+    "pipeline-flow": {
+      "type": "diagram",
+      "variant": "schematic",
+      "interactive": false,
+      "title": "graphula-ml · exact ML/RLVR pipeline",
+      "caption": "FIG 1 — CLEAN PROCESS BOUNDARY OVER PUBLIC GRAPHULA/V1",
+      "nodes": [
+        {
+          "title": "ML SPECS",
+          "sub1": "tree/v1 · rubric/v1",
+          "sub2": "sklearn export",
+          "accent": "cyan",
+          "arrow_label": "VALIDATE"
+        },
+        {
+          "title": "GRAPHULA-ML",
+          "sub1": "zero-float compiler",
+          "sub2": "epistemic guards",
+          "accent": "blue",
+          "highlight": true,
+          "arrow_label": "IR v1"
+        },
+        {
+          "title": "GRAPHULA CLI",
+          "sub1": "rank-axes · cliffs",
+          "sub2": "flip · tune",
+          "accent": "violet",
+          "arrow_label": "EXACT"
+        },
+        {
+          "title": "ARTIFACTS",
+          "sub1": "audit · boundary",
+          "sub2": "calibrate JSONL",
+          "accent": "teal"
+        }
+      ],
+      "status": "invariant: raw IEEE-754 floats rejected fail-closed · unresolved & outsideScope preserved",
+      "status_accent": "teal"
+    },
+    "tour-terminal": {
+      "type": "code",
+      "variant": "terminal",
+      "title": "sh · graphula-ml verified session",
+      "status": "EXIT 0 · VERIFIED",
+      "status_accent": "teal",
+      "caption": "SESSION 1 — EXACT CLIFF AUDIT, RATIONAL BOUNDARY MINING & CONTINUOUS CALIBRATION",
+      "copy_fallback": false,
+      "entries": [
+        { "kind": "cmd", "text": "graphula-ml audit-reward fixtures/rlvr_code_reward.json", "note": "all 7 axes" },
+        { "kind": "out", "marker": "✓", "accent": "amber", "text": "cliffs: 2 (correctness>=80 +10, latency>=2000 -25) · label_flips: 8", "right": "exact" },
+        { "kind": "sep" },
+        { "kind": "cmd", "text": "graphula-ml mine-boundary fixtures/rlvr_code_reward.json --axis correctness_score ...", "note": "12 rows" },
+        { "kind": "out", "marker": "✓", "accent": "cyan", "text": "rlvr-07: 45 -> boundary=170/3 (delta=35/3, snapped=57)", "right": "mined" },
+        { "kind": "sep" },
+        { "kind": "cmd", "text": "graphula-ml calibrate fixtures/rlvr_code_reward.json --param weight_correctness ...", "note": "continuous" },
+        { "kind": "out", "marker": "✓", "accent": "teal", "text": "optimal interval: [60, 480/7)  witness: 450/7  F1=1 (unresolved=1, outsideScope=1)", "right": "proved" }
+      ]
+    },
+    "milestones-table": {
+      "type": "table",
+      "variant": "booktabs",
+      "caption": "TABLE 1 — MILESTONE STATUS MIRRORED BY HACK/ACCEPTANCE/PHASES.JSON",
+      "copy_fallback": false,
+      "columns": [
+        { "label": "Phase", "style": "mono" },
+        { "label": "Scope", "style": "sans" },
+        { "label": "Gate", "style": "dim" },
+        { "label": "Status", "align": "right", "style": "status" }
+      ],
+      "rows": [
+        ["M0", "Exact scalar gate + tree/v1 & rubric/v1 compilers -> graphula/v1", "hack/acceptance/m0.sh", { "text": "DONE", "accent": "teal", "badge": true }],
+        ["M1", "audit-reward, mine-boundary, calibrate + Go SDK + Python helper", "hack/acceptance/m1.sh", { "text": "DONE", "accent": "teal", "badge": true }],
+        ["M2", "Multi-tree GBDT / XGBoost / LightGBM ensemble compiler", "hack/acceptance/m2.sh", { "text": "PLANNED", "accent": "amber", "badge": true }]
+      ]
+    }
+  },
+  "attribution": false,
+  "divider": true
+}

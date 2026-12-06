@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="860" height="220" viewBox="0 0 860 220" fill="none">
+  <defs>
+    <linearGradient id="spec" x1="0" y1="0" x2="860" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0284c7"/>
+      <stop offset="50%" stop-color="#2563eb"/>
+      <stop offset="100%" stop-color="#7c3aed"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="82%" cy="35%" r="50%">
+      <stop offset="0%" stop-color="#2563eb" stop-opacity="0.20"/>
+      <stop offset="55%" stop-color="#7c3aed" stop-opacity="0.07"/>
+      <stop offset="100%" stop-color="#faf8f5" stop-opacity="0"/>
+    </radialGradient>
+    <style>
+      @keyframes mfStatusRing { 0%, 100% { transform: scale(1); opacity: 0.55; } 50% { transform: scale(2.0); opacity: 0; } }
+      .mf-status-ring { transform-box: fill-box; transform-origin: center; animation: mfStatusRing 3.8s ease-out infinite; }
+      @media (prefers-reduced-motion: reduce) { .mf-status-ring { animation: none !important; opacity: 0 !important; } }
+    </style>
+    <pattern id="dots" width="20" height="20" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1" fill="#ddd6c8" fill-opacity="0.45"/>
+    </pattern>
+    <clipPath id="heroClip">
+      <rect width="860" height="220" rx="14"/>
+    </clipPath>
+  </defs>
+
+  <g clip-path="url(#heroClip)">
+    <rect width="860" height="220" fill="#faf8f5"/>
+    <rect width="860" height="220" fill="url(#glow)"/>
+    <rect x="490" y="0" width="370" height="220" fill="url(#dots)"/>
+    <rect x="0" y="0" width="860" height="3" fill="url(#spec)"/>
+
+    <text x="36" y="42" fill="#0284c7" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="11" font-weight="600" letter-spacing="1.5">GRAPHULA-IO  ·  APACHE-2.0  ·  v0.1.0-alpha.0</text>
+    <text x="36" y="84" fill="#18181b" font-family="Georgia, 'Times New Roman', serif" font-size="30" font-weight="700">Exact auditing &amp; calibration</text>
+    <text x="36" y="118" fill="#18181b" font-family="Georgia, 'Times New Roman', serif" font-size="30" font-weight="700">for ML rubrics and trees.</text>
+    <text x="36" y="148" fill="#52525b" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5">Compile RLVR rubrics and decision trees into graphula/v1 — audit cliffs,</text>
+    <text x="36" y="167" fill="#52525b" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5">mine boundaries, and calibrate without grid search.</text>
+
+    <g transform="translate(36, 182)">
+      <rect x="0" y="0" width="117" height="24" rx="12" fill="#efeae0" stroke="#ddd6c8"/>
+      <circle cx="14" cy="12" r="3.5" fill="#0284c7"/>
+      <text x="25" y="16" fill="#18181b" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="500">Zero-Dep Rust</text>
+      <rect x="127" y="0" width="162" height="24" rx="12" fill="#efeae0" stroke="#ddd6c8"/>
+      <circle cx="141" cy="12" r="3.5" fill="#2563eb"/>
+      <text x="152" y="16" fill="#18181b" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="500">CGO_ENABLED=0 Go</text>
+      <rect x="299" y="0" width="122" height="24" rx="12" fill="#efeae0" stroke="#ddd6c8"/>
+      <circle cx="313" cy="12" r="3.5" fill="#0d9488"/>
+      <text x="324" y="16" fill="#18181b" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="500">Exact Rationals</text>
+    </g>
+    <g transform="translate(528, 30)">
+      <rect x="0" y="0" width="296" height="162" rx="12" fill="#ffffff" fill-opacity="0.92" stroke="#ddd6c8"/>
+      <text x="16" y="24" fill="#71717a" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="10" letter-spacing="1.2">EXACT ML BRIDGE</text>
+      <line x1="16" y1="34" x2="280" y2="34" stroke="#ddd6c8" stroke-width="1"/>
+
+      <rect x="16" y="54" width="76" height="44" rx="8" fill="#f4f1ea" stroke="#c8bfb0"/>
+      <text x="54" y="73" text-anchor="middle" fill="#0284c7" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="10.5" font-weight="600">ML SPEC</text>
+      <text x="54" y="88" text-anchor="middle" fill="#52525b" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10">tree / rubric</text>
+
+      <line x1="92" y1="76" x2="112" y2="76" stroke="#0284c7" stroke-width="1.5"/>
+      <polygon points="112,72 119,76 112,80" fill="#0284c7"/>
+
+      <rect x="120" y="46" width="80" height="60" rx="8" fill="#f4f1ea" stroke="url(#spec)" stroke-width="1.5"/>
+      <text x="160" y="70" text-anchor="middle" fill="#18181b" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="10.5" font-weight="700">COMPILE</text>
+      <text x="160" y="85" text-anchor="middle" fill="#2563eb" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10">zero-float</text>
+      <text x="160" y="97" text-anchor="middle" fill="#7c3aed" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10">graphula/v1</text>
+
+      <line x1="200" y1="76" x2="218" y2="76" stroke="#7c3aed" stroke-width="1.5"/>
+      <polygon points="218,72 225,76 218,80" fill="#7c3aed"/>
+
+      <rect x="226" y="54" width="54" height="44" rx="8" fill="#f4f1ea" stroke="#c8bfb0"/>
+      <text x="253" y="73" text-anchor="middle" fill="#0d9488" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="10" font-weight="600">VERIFY</text>
+      <text x="253" y="88" text-anchor="middle" fill="#52525b" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="10">cliffs / tune</text>
+
+      <rect x="16" y="120" width="264" height="26" rx="6" fill="#faf8f5" stroke="#ddd6c8"/>
+      <circle class="mf-status-ring" cx="30" cy="133" r="3.2" fill="none" stroke="#0d9488" stroke-width="1.2"/>
+      <circle cx="30" cy="133" r="3" fill="#0d9488"/>
+      <text x="41" y="137" fill="#52525b" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="10">M0-M1 verified  ·  graphula/v1</text>
+    </g>
+  </g>
+  <rect x="0.5" y="0.5" width="859" height="219" rx="14" stroke="#ddd6c8"/>
+</svg>
