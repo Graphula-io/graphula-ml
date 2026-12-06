@@ -1,28 +1,31 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="820" height="194" viewBox="0 0 820 194" fill="none">
-  <line x1="0" y1="0.75" x2="820" y2="0.75" stroke="#18181b" stroke-opacity="0.72" stroke-width="1.5"/>
-  <rect x="0" y="0" width="32" height="2" fill="#0284c7"/>
-  <text x="0.0" y="24" text-anchor="start" fill="#71717a" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="10.5" font-weight="600" letter-spacing="1.0">PHASE</text>
-  <text x="85.0" y="24" text-anchor="start" fill="#71717a" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="10.5" font-weight="600" letter-spacing="1.0">SCOPE</text>
-  <text x="544.0" y="24" text-anchor="start" fill="#71717a" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="10.5" font-weight="600" letter-spacing="1.0">GATE</text>
-  <text x="820.0" y="24" text-anchor="end" fill="#71717a" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="10.5" font-weight="600" letter-spacing="1.0">STATUS</text>
-  <line x1="0" y1="35.5" x2="820" y2="35.5" stroke="#c8bfb0" stroke-width="1"/>
-  <text x="0.0" y="62" text-anchor="start" fill="#18181b" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="12.5" font-weight="400">M0</text>
-  <text x="85.0" y="62" text-anchor="start" fill="#18181b" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="400">Exact scalar gate + tree/v1 &amp; rubric/v1 compilers -&gt; graphula/v1</text>
-  <text x="544.0" y="62" text-anchor="start" fill="#71717a" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="11.5" font-weight="400">hack/acceptance/m0.sh</text>
-  <rect x="752.5" y="47.5" width="67" height="21" rx="10.5" fill="#f4f1ea" stroke="#ddd6c8"/>
-  <text x="786.0" y="62" text-anchor="middle" fill="#0d9488" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="10.5" font-weight="600">DONE</text>
-  <line x1="0" y1="78.5" x2="820" y2="78.5" stroke="#ddd6c8" stroke-opacity="0.55" stroke-width="1"/>
-  <text x="0.0" y="104" text-anchor="start" fill="#18181b" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="12.5" font-weight="400">M1</text>
-  <text x="85.0" y="104" text-anchor="start" fill="#18181b" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="400">audit-reward, mine-boundary, calibrate + Go SDK + Python helper</text>
-  <text x="544.0" y="104" text-anchor="start" fill="#71717a" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="11.5" font-weight="400">hack/acceptance/m1.sh</text>
-  <rect x="752.5" y="89.5" width="67" height="21" rx="10.5" fill="#f4f1ea" stroke="#ddd6c8"/>
-  <text x="786.0" y="104" text-anchor="middle" fill="#0d9488" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="10.5" font-weight="600">DONE</text>
-  <line x1="0" y1="120.5" x2="820" y2="120.5" stroke="#ddd6c8" stroke-opacity="0.55" stroke-width="1"/>
-  <text x="0.0" y="146" text-anchor="start" fill="#18181b" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="12.5" font-weight="400">M2</text>
-  <text x="85.0" y="146" text-anchor="start" fill="#18181b" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="400">Multi-tree GBDT / XGBoost / LightGBM ensemble compiler</text>
-  <text x="544.0" y="146" text-anchor="start" fill="#71717a" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="11.5" font-weight="400">hack/acceptance/m2.sh</text>
-  <rect x="752.5" y="131.5" width="67" height="21" rx="10.5" fill="#f4f1ea" stroke="#ddd6c8"/>
-  <text x="786.0" y="146" text-anchor="middle" fill="#b45309" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="10.5" font-weight="600">PLANNED</text>
-  <line x1="0" y1="162.75" x2="820" y2="162.75" stroke="#18181b" stroke-opacity="0.72" stroke-width="1.5"/>
-  <text x="0" y="184" fill="#71717a" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="10" letter-spacing="0.4">TABLE 1: MILESTONE STATUS MIRRORED BY HACK/ACCEPTANCE/PHASES.JSON</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="860" height="226" viewBox="0 0 860 226" fill="none">
+  <rect x="0.5" y="0.5" width="859" height="225" rx="10" fill="#faf8f5" stroke="#ddd6c8" stroke-opacity="0.55"/>
+  <g transform="translate(20, 16)">
+    <line x1="0" y1="0.75" x2="820" y2="0.75" stroke="#18181b" stroke-opacity="0.72" stroke-width="1.5"/>
+    <rect x="0" y="0" width="32" height="2" fill="#0284c7"/>
+    <text x="0.0" y="24" text-anchor="start" fill="#71717a" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="10.5" font-weight="600" letter-spacing="1.0">PHASE</text>
+    <text x="85.0" y="24" text-anchor="start" fill="#71717a" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="10.5" font-weight="600" letter-spacing="1.0">SCOPE</text>
+    <text x="544.0" y="24" text-anchor="start" fill="#71717a" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="10.5" font-weight="600" letter-spacing="1.0">GATE</text>
+    <text x="820.0" y="24" text-anchor="end" fill="#71717a" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="10.5" font-weight="600" letter-spacing="1.0">STATUS</text>
+    <line x1="0" y1="35.5" x2="820" y2="35.5" stroke="#c8bfb0" stroke-width="1"/>
+    <text x="0.0" y="62" text-anchor="start" fill="#18181b" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="12.5" font-weight="400">M0</text>
+    <text x="85.0" y="62" text-anchor="start" fill="#18181b" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="400">Exact scalar gate + tree/v1 &amp; rubric/v1 compilers -&gt; graphula/v1</text>
+    <text x="544.0" y="62" text-anchor="start" fill="#71717a" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="11.5" font-weight="400">hack/acceptance/m0.sh</text>
+    <rect x="752.5" y="47.5" width="67" height="21" rx="10.5" fill="#f4f1ea" stroke="#ddd6c8"/>
+    <text x="786.0" y="62" text-anchor="middle" fill="#0d9488" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="10.5" font-weight="600">DONE</text>
+    <line x1="0" y1="78.5" x2="820" y2="78.5" stroke="#ddd6c8" stroke-opacity="0.55" stroke-width="1"/>
+    <text x="0.0" y="104" text-anchor="start" fill="#18181b" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="12.5" font-weight="400">M1</text>
+    <text x="85.0" y="104" text-anchor="start" fill="#18181b" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="400">audit-reward, mine-boundary, calibrate + Go SDK + Python helper</text>
+    <text x="544.0" y="104" text-anchor="start" fill="#71717a" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="11.5" font-weight="400">hack/acceptance/m1.sh</text>
+    <rect x="752.5" y="89.5" width="67" height="21" rx="10.5" fill="#f4f1ea" stroke="#ddd6c8"/>
+    <text x="786.0" y="104" text-anchor="middle" fill="#0d9488" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="10.5" font-weight="600">DONE</text>
+    <line x1="0" y1="120.5" x2="820" y2="120.5" stroke="#ddd6c8" stroke-opacity="0.55" stroke-width="1"/>
+    <text x="0.0" y="146" text-anchor="start" fill="#18181b" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="12.5" font-weight="400">M2</text>
+    <text x="85.0" y="146" text-anchor="start" fill="#18181b" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="400">Multi-tree GBDT / XGBoost / LightGBM ensemble compiler</text>
+    <text x="544.0" y="146" text-anchor="start" fill="#71717a" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="11.5" font-weight="400">hack/acceptance/m2.sh</text>
+    <rect x="752.5" y="131.5" width="67" height="21" rx="10.5" fill="#f4f1ea" stroke="#ddd6c8"/>
+    <text x="786.0" y="146" text-anchor="middle" fill="#b45309" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="10.5" font-weight="600">PLANNED</text>
+    <line x1="0" y1="162.75" x2="820" y2="162.75" stroke="#18181b" stroke-opacity="0.72" stroke-width="1.5"/>
+    <text x="0" y="184" fill="#71717a" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="10" letter-spacing="0.4">TABLE 1: MILESTONE STATUS MIRRORED BY HACK/ACCEPTANCE/PHASES.JSON</text>
+  </g>
 </svg>

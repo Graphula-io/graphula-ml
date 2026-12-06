@@ -1,18 +1,18 @@
 <!-- markframe:start -->
 <p align="center">
-  <picture><source media="(prefers-color-scheme: light)" srcset="./assets/hero-light.svg"/><img src="./assets/hero.svg" width="100%" alt="Exact auditing &amp; calibration for ML rubrics and trees."/></picture>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="./assets/hero.svg"/><source media="(prefers-color-scheme: light)" srcset="./assets/hero-light.svg"/><img src="./assets/hero.svg" width="100%" alt="Exact auditing &amp; calibration for ML rubrics and trees."/></picture>
 </p>
 
 <p align="center">
-  <a href="#architecture"><picture><source media="(prefers-color-scheme: light)" srcset="./assets/nav-architecture-light.svg"/><img src="./assets/nav-architecture.svg" alt="Architecture"/></picture></a>&nbsp;
-  <a href="#60-second-tour"><picture><source media="(prefers-color-scheme: light)" srcset="./assets/nav-60-second-tour-light.svg"/><img src="./assets/nav-60-second-tour.svg" alt="60-Second Tour"/></picture></a>&nbsp;
-  <a href="#sdks"><picture><source media="(prefers-color-scheme: light)" srcset="./assets/nav-sdks-light.svg"/><img src="./assets/nav-sdks.svg" alt="SDKs"/></picture></a>&nbsp;
-  <a href="#roadmap"><picture><source media="(prefers-color-scheme: light)" srcset="./assets/nav-roadmap-light.svg"/><img src="./assets/nav-roadmap.svg" alt="Roadmap"/></picture></a>&nbsp;
-  <a href="docs/DESIGN.md"><picture><source media="(prefers-color-scheme: light)" srcset="./assets/nav-design-doc-light.svg"/><img src="./assets/nav-design-doc.svg" alt="Design Doc"/></picture></a>
+  <a href="#architecture"><picture><source media="(prefers-color-scheme: dark)" srcset="./assets/nav-architecture.svg"/><source media="(prefers-color-scheme: light)" srcset="./assets/nav-architecture-light.svg"/><img src="./assets/nav-architecture.svg" alt="Architecture"/></picture></a>&nbsp;
+  <a href="#60-second-tour"><picture><source media="(prefers-color-scheme: dark)" srcset="./assets/nav-60-second-tour.svg"/><source media="(prefers-color-scheme: light)" srcset="./assets/nav-60-second-tour-light.svg"/><img src="./assets/nav-60-second-tour.svg" alt="60-Second Tour"/></picture></a>&nbsp;
+  <a href="#sdks"><picture><source media="(prefers-color-scheme: dark)" srcset="./assets/nav-sdks.svg"/><source media="(prefers-color-scheme: light)" srcset="./assets/nav-sdks-light.svg"/><img src="./assets/nav-sdks.svg" alt="SDKs"/></picture></a>&nbsp;
+  <a href="#roadmap"><picture><source media="(prefers-color-scheme: dark)" srcset="./assets/nav-roadmap.svg"/><source media="(prefers-color-scheme: light)" srcset="./assets/nav-roadmap-light.svg"/><img src="./assets/nav-roadmap.svg" alt="Roadmap"/></picture></a>&nbsp;
+  <a href="docs/DESIGN.md"><picture><source media="(prefers-color-scheme: dark)" srcset="./assets/nav-design-doc.svg"/><source media="(prefers-color-scheme: light)" srcset="./assets/nav-design-doc-light.svg"/><img src="./assets/nav-design-doc.svg" alt="Design Doc"/></picture></a>
 </p>
 
 <p align="center">
-  <picture><source media="(prefers-color-scheme: light)" srcset="./assets/stats-light.svg"/><img src="./assets/stats.svg" width="100%" alt="VERIFIED ON SYNTHETIC RLVR &amp; TREE FIXTURES · sh hack/ci.sh -- RUNTIME DEPS: 0, RLVR AUDIT: 2 + 8, EXACT CALIBRATE: [60, 480/7), SAFETY PRUNE: 7 / 7"/></picture>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="./assets/stats.svg"/><source media="(prefers-color-scheme: light)" srcset="./assets/stats-light.svg"/><img src="./assets/stats.svg" width="100%" alt="VERIFIED ON SYNTHETIC RLVR &amp; TREE FIXTURES · sh hack/ci.sh -- RUNTIME DEPS: 0, RLVR AUDIT: 2 + 8, EXACT CALIBRATE: [60, 480/7), SAFETY PRUNE: 7 / 7"/></picture>
 </p>
 
 ---
@@ -30,7 +30,7 @@ Instead of tuning post-model weights on a coarse grid or silently coercing missi
 <!-- markframe:block:prerelease-notice:start -->
 <p align="center">
   <a href="docs/user/limitations.md">
-    <picture><source media="(prefers-color-scheme: light)" srcset="./assets/callout-prerelease-notice-light.svg"/><img src="./assets/callout-prerelease-notice.svg" width="100%" alt="WARNING: Pre-release v0.1.0-alpha.0: M0 and M1 verified locally; M2 planned"/></picture>
+    <picture><source media="(prefers-color-scheme: dark)" srcset="./assets/callout-prerelease-notice.svg"/><source media="(prefers-color-scheme: light)" srcset="./assets/callout-prerelease-notice-light.svg"/><img src="./assets/callout-prerelease-notice.svg" width="100%" alt="WARNING: Pre-release v0.1.0-alpha.0: M0 and M1 verified locally; M2 planned"/></picture>
   </a>
 </p>
 <!-- markframe:block:prerelease-notice:end -->
@@ -39,7 +39,7 @@ Instead of tuning post-model weights on a coarse grid or silently coercing missi
 
 <!-- markframe:block:pipeline-flow:start -->
 <p align="center">
-  <picture><source media="(prefers-color-scheme: light)" srcset="./assets/diagram-pipeline-flow-light.svg"/><img src="./assets/diagram-pipeline-flow.svg" width="100%" alt="graphula-ml · exact ML/RLVR pipeline -- ML SPECS → GRAPHULA-ML → GRAPHULA CLI → ARTIFACTS"/></picture>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="./assets/diagram-pipeline-flow.svg"/><source media="(prefers-color-scheme: light)" srcset="./assets/diagram-pipeline-flow-light.svg"/><img src="./assets/diagram-pipeline-flow.svg" width="100%" alt="graphula-ml · exact ML/RLVR pipeline -- ML SPECS → GRAPHULA-ML → GRAPHULA CLI → ARTIFACTS"/></picture>
 </p>
 <!-- markframe:block:pipeline-flow:end -->
 
@@ -55,7 +55,7 @@ See [spec/graphula-ml-v1.md](spec/graphula-ml-v1.md) for wire schemas and [docs/
 
 <!-- markframe:block:tour-terminal:start -->
 <p align="center">
-  <picture><source media="(prefers-color-scheme: light)" srcset="./assets/code-tour-terminal-light.svg"/><img src="./assets/code-tour-terminal.svg" width="100%" alt="SESSION 1: EXACT CLIFF AUDIT, RATIONAL BOUNDARY MINING &amp; CONTINUOUS CALIBRATION"/></picture>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="./assets/code-tour-terminal.svg"/><source media="(prefers-color-scheme: light)" srcset="./assets/code-tour-terminal-light.svg"/><img src="./assets/code-tour-terminal.svg" width="100%" alt="SESSION 1: EXACT CLIFF AUDIT, RATIONAL BOUNDARY MINING &amp; CONTINUOUS CALIBRATION"/></picture>
 </p>
 <!-- markframe:block:tour-terminal:end -->
 
@@ -220,7 +220,7 @@ spec = export_sklearn_tree(
 
 <!-- markframe:block:milestones-table:start -->
 <p align="center">
-  <picture><source media="(prefers-color-scheme: light)" srcset="./assets/table-milestones-table-light.svg"/><img src="./assets/table-milestones-table.svg" width="100%" alt="TABLE 1: MILESTONE STATUS MIRRORED BY HACK/ACCEPTANCE/PHASES.JSON"/></picture>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="./assets/table-milestones-table.svg"/><source media="(prefers-color-scheme: light)" srcset="./assets/table-milestones-table-light.svg"/><img src="./assets/table-milestones-table.svg" width="100%" alt="TABLE 1: MILESTONE STATUS MIRRORED BY HACK/ACCEPTANCE/PHASES.JSON"/></picture>
 </p>
 <!-- markframe:block:milestones-table:end -->
 
