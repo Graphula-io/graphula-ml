@@ -191,6 +191,59 @@ class GraphulaMLPythonTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             client.audit_reward(rubric, params={"bad=key": "1"})
 
+    def test_stability_uncertainty_and_trial_gate(self) -> None:
+        ml_bin, g_bin = _resolve_bins()
+        client = GraphulaMLClient(bin_path=ml_bin, graphula_bin=g_bin)
+        rubric = REPO_ROOT / "fixtures/rlvr_code_reward.json"
+        cand = REPO_ROOT / "fixtures/rlvr_code_reward_candidate.json"
+        rows = REPO_ROOT / "fixtures/rlvr_scores_labeled.jsonl"
+        dist = REPO_ROOT / "fixtures/rlvr_correctness_dist.json"
+        trials = REPO_ROOT / "fixtures/rlvr_paired_trials.jsonl"
+
+        cal = client.calibrate(
+            rubric,
+            rows,
+            param="weight_correctness",
+            output="verdict",
+            positive="pass",
+            min_margin="1/50",
+            held_out=rows,
+            folds=2,
+        )
+        self.assertEqual(cal["stability"]["margin_exact"], "3/70")
+        self.assertEqual(cal["stability"]["verdict"], "moderate_plateau")
+
+        u_hist = client.uncertainty(rubric, output="verdict", dist=dist)
+        self.assertEqual(u_hist["flip_probability_exact"], "19/50")
+
+        u_2d = client.uncertainty(
+            rubric,
+            output="verdict",
+            axis_x="correctness_score",
+            at_x="76",
+            radius_x="8",
+            axis_y="style_score",
+            at_y="70",
+            radius_y="10",
+        )
+        self.assertEqual(u_2d["flip_probability_exact"], "331/768")
+
+        tg = client.trial_gate(
+            rubric,
+            cand,
+            output="verdict",
+            safety_invariants=["safety_status=policy_violation=>fail"],
+            axis="correctness_score",
+            replay=rows,
+            max_blast_radius="1/4",
+            trials=trials,
+            max_capital="5000",
+            min_discordant=5,
+            alpha="1/20",
+        )
+        self.assertEqual(tg["verdict"], "PROMOTE")
+        self.assertEqual(tg["live_trials"]["exact_p_value_candidate_better"], "3/512")
+
 
 if __name__ == "__main__":
     unittest.main()

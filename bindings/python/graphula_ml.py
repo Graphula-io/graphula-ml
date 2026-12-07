@@ -330,6 +330,13 @@ class GraphulaMLClient:
         output: str,
         positive: str,
         objective: str = "f1",
+        min_margin: str | None = None,
+        held_out: str | Path | None = None,
+        folds: int | None = None,
+        max_fpr: str | None = None,
+        min_precision: str | None = None,
+        min_recall: str | None = None,
+        strict_missing: bool = False,
     ) -> dict[str, Any]:
         _validate_kv_key("param", param)
         args = [
@@ -346,6 +353,115 @@ class GraphulaMLClient:
             "--objective",
             objective,
         ]
+        if min_margin:
+            args.extend(["--min-margin", min_margin])
+        if held_out is not None:
+            args.extend(["--held-out", str(held_out)])
+        if folds is not None:
+            args.extend(["--folds", str(folds)])
+        if max_fpr:
+            args.extend(["--max-fpr", max_fpr])
+        if min_precision:
+            args.extend(["--min-precision", min_precision])
+        if min_recall:
+            args.extend(["--min-recall", min_recall])
+        if strict_missing:
+            args.append("--strict-missing")
+        args = self._with_graphula_bin(args)
+        args.append("--json")
+        return json.loads(self._run(args))
+
+    def uncertainty(
+        self,
+        input_path: str | Path,
+        *,
+        output: str,
+        axis: str | None = None,
+        at: str | None = None,
+        radius: str | None = None,
+        dist: str | Path | None = None,
+        axis_x: str | None = None,
+        at_x: str | None = None,
+        radius_x: str | None = None,
+        axis_y: str | None = None,
+        at_y: str | None = None,
+        radius_y: str | None = None,
+        params: Mapping[str, str] | None = None,
+        circumstances: Mapping[str, str] | None = None,
+        strict_missing: bool = False,
+    ) -> dict[str, Any]:
+        args = ["uncertainty", str(input_path), "--output", output]
+        if dist is not None:
+            args.extend(["--dist", str(dist)])
+        elif axis is not None:
+            _validate_kv_key("axis", axis)
+            args.extend(["--axis", axis, "--at", str(at), "--radius", str(radius)])
+        else:
+            if not axis_x or not axis_y:
+                raise ValueError("uncertainty requires dist, (axis/at/radius), or (axis_x/axis_y)")
+            _validate_kv_key("axis-x", axis_x)
+            _validate_kv_key("axis-y", axis_y)
+            args.extend(
+                [
+                    "--axis-x",
+                    axis_x,
+                    "--at-x",
+                    str(at_x),
+                    "--radius-x",
+                    str(radius_x),
+                    "--axis-y",
+                    axis_y,
+                    "--at-y",
+                    str(at_y),
+                    "--radius-y",
+                    str(radius_y),
+                ]
+            )
+        for k in sorted(params or {}):
+            _validate_kv_key("param", k)
+            args.extend(["--param", f"{k}={params[k]}"])  # type: ignore[index]
+        for k in sorted(circumstances or {}):
+            _validate_kv_key("circumstance", k)
+            args.extend(["--circumstance", f"{k}={circumstances[k]}"])  # type: ignore[index]
+        if strict_missing:
+            args.append("--strict-missing")
+        args = self._with_graphula_bin(args)
+        args.append("--json")
+        return json.loads(self._run(args))
+
+    def trial_gate(
+        self,
+        incumbent_path: str | Path,
+        candidate_path: str | Path,
+        *,
+        output: str,
+        safety_invariants: Sequence[str] | None = None,
+        axis: str | None = None,
+        replay: str | Path | None = None,
+        max_blast_radius: str | None = None,
+        trials: str | Path | None = None,
+        max_capital: str | None = None,
+        min_discordant: int | None = None,
+        alpha: str | None = None,
+    ) -> dict[str, Any]:
+        args = ["trial-gate", str(incumbent_path), str(candidate_path), "--output", output]
+        for inv in safety_invariants or ():
+            args.extend(["--safety-invariant", inv])
+        if axis:
+            _validate_kv_key("axis", axis)
+            args.extend(["--axis", axis])
+        if replay is not None:
+            args.extend(["--replay", str(replay)])
+        if max_blast_radius:
+            args.extend(["--max-blast-radius", max_blast_radius])
+        if trials is not None:
+            args.extend(["--trials", str(trials)])
+        if max_capital:
+            args.extend(["--max-capital", max_capital])
+        if min_discordant is not None:
+            args.extend(["--min-discordant", str(min_discordant)])
+        if alpha:
+            args.extend(["--alpha", alpha])
         args = self._with_graphula_bin(args)
         args.append("--json")
         return json.loads(self._run(args))
