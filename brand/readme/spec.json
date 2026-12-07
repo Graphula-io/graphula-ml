@@ -65,7 +65,7 @@
       "variant": "rule",
       "kind": "warning",
       "title": "Pre-release v0.1.0-alpha.0: M0 and M1 verified locally; M2 planned",
-      "lines": "Compilers, auditing, boundary mining, calibration, Go SDK, and Python sklearn tree export pass sh hack/ci.sh. Multi-tree GBDT/XGBoost ensembles (M2) are not yet implemented.",
+      "lines": "Compilers, auditing, mining, M8 calibration, 1D/2D uncertainty, trial-gate, Go SDK, and Python export pass sh hack/ci.sh. M2 ensembles are planned.",
       "cta": "LIMITATIONS ↗",
       "url": "docs/user/limitations.md"
     },
@@ -93,15 +93,15 @@
         },
         {
           "title": "GRAPHULA CLI",
-          "sub1": "rank-axes · cliffs",
-          "sub2": "flip · tune",
+          "sub1": "cliffs · flip · tune",
+          "sub2": "atlas2d · transition",
           "accent": "violet",
           "arrow_label": "EXACT"
         },
         {
           "title": "ARTIFACTS",
-          "sub1": "audit · boundary",
-          "sub2": "calibrate JSONL",
+          "sub1": "audit · uncertainty",
+          "sub2": "cal · trial-gate",
           "accent": "teal"
         }
       ],
@@ -114,7 +114,7 @@
       "title": "sh · graphula-ml verified session",
       "status": "EXIT 0 · VERIFIED",
       "status_accent": "teal",
-      "caption": "SESSION 1: EXACT CLIFF AUDIT, RATIONAL BOUNDARY MINING & CONTINUOUS CALIBRATION",
+      "caption": "SESSION 1: CLIFF AUDIT, M8 CALIBRATION, 2D UNCERTAINTY & PAIRED TRIAL GATE",
       "copy_fallback": false,
       "entries": [
         { "kind": "cmd", "text": "graphula-ml audit-reward fixtures/rlvr_code_reward.json", "note": "all 7 axes" },
@@ -146,7 +146,7 @@
       ],
       "rows": [
         ["M0", "Exact scalar gate + tree/v1 & rubric/v1 compilers -> graphula/v1", "hack/acceptance/m0.sh", { "text": "DONE", "accent": "teal", "badge": true }],
-        ["M1", "audit-reward, mine-boundary, calibrate + Go SDK + Python helper", "hack/acceptance/m1.sh", { "text": "DONE", "accent": "teal", "badge": true }],
+        ["M1", "audit, mine, calibrate (M8), uncertainty, trial-gate + Go/Python", "hack/acceptance/m1.sh", { "text": "DONE", "accent": "teal", "badge": true }],
         ["M2", "Multi-tree GBDT / XGBoost / LightGBM ensemble compiler", "hack/acceptance/m2.sh", { "text": "PLANNED", "accent": "amber", "badge": true }]
       ]
     }

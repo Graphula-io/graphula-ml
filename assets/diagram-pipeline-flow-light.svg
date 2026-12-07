@@ -28,8 +28,8 @@
     <rect x="454.0" y="54" width="24" height="2" fill="#7c3aed"/>
     <text x="454.0" y="72" fill="#71717a" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="9.5" font-weight="600">03</text>
     <text x="520.5" y="90" text-anchor="middle" fill="#18181b" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="12.5" font-weight="700">GRAPHULA CLI</text>
-    <text x="520.5" y="107" text-anchor="middle" fill="#52525b" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5">rank-axes · cliffs</text>
-    <text x="520.5" y="120" text-anchor="middle" fill="#71717a" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="10">flip · tune</text>
+    <text x="520.5" y="107" text-anchor="middle" fill="#52525b" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5">cliffs · flip · tune</text>
+    <text x="520.5" y="120" text-anchor="middle" fill="#71717a" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="10">atlas2d · transition</text>
     <line x1="603.0" y1="91.0" x2="653.0" y2="91.0" stroke="#c8bfb0" stroke-width="1.25"/>
     <polygon points="653.0,87.5 659.0,91.0 653.0,94.5" fill="#7c3aed"/>
     <text x="630.0" y="83.0" text-anchor="middle" fill="#71717a" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="9.5" font-weight="600" letter-spacing="0.4">EXACT</text>
@@ -37,8 +37,8 @@
     <rect x="675.0" y="54" width="24" height="2" fill="#0d9488"/>
     <text x="675.0" y="72" fill="#71717a" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="9.5" font-weight="600">04</text>
     <text x="741.5" y="90" text-anchor="middle" fill="#18181b" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="12.5" font-weight="700">ARTIFACTS</text>
-    <text x="741.5" y="107" text-anchor="middle" fill="#52525b" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5">audit · boundary</text>
-    <text x="741.5" y="120" text-anchor="middle" fill="#71717a" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="10">calibrate JSONL</text>
+    <text x="741.5" y="107" text-anchor="middle" fill="#52525b" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5">audit · uncertainty</text>
+    <text x="741.5" y="120" text-anchor="middle" fill="#71717a" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="10">cal · trial-gate</text>
     <circle cx="5" cy="148" r="3" fill="#0d9488"/>
     <text x="16" y="152" fill="#52525b" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="11">invariant: raw IEEE-754 floats rejected fail-closed · unresolved &amp; outsideScope preserved</text>
     <line x1="0" y1="170.75" x2="820" y2="170.75" stroke="#18181b" stroke-opacity="0.72" stroke-width="1.5"/>

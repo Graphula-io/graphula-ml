@@ -2,7 +2,7 @@
 
 ## 1. Prerequisites
 
-Install Rust (`cargo`), Go 1.21+ (for the Go SDK), Python 3.10+ (for the Python helper), and a compiled public [Graphula](https://github.com/Graphula-io/graphula) CLI binary (`v0.1.0+`):
+Install Rust (`cargo`), Go 1.21+ (for the Go SDK), Python 3.10+ (for the Python helper), and a compiled public [Graphula](https://github.com/Graphula-io/graphula) CLI binary (`v0.1.0+` for base commands; Graphula M8 / `v0.2.0+` for `--min-margin`, `--folds`, and `--held-out`):
 
 ```sh
 export GRAPHULA_BIN=/path/to/graphula

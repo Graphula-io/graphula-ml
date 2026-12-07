@@ -32,14 +32,15 @@ Graphula-ML treats public [Graphula](https://github.com/Graphula-io/graphula) as
 
 ```text
 graphula.ml.tree/v1 ──┐
-                      ├─► graphula-ml-core (compile + validate) ─► graphula/v1 JSON
-graphula.ml.rubric/v1 ┘                                                 │
+graphula.ml.rubric/v1 ├─► graphula-ml-core (compile + exact) ─► graphula/v1 JSON
+graphula.ml.dist/v1 ──┘                                                 │
                                                                         ▼
                                                      graphula CLI (validate / rank-axes /
-                                                                   cliffs / flip / tune)
+                                                       cliffs / flip / tune / atlas / atlas2d /
+                                                       transition / batch)
                                                                         │
                                                                         ▼
-                                          graphula.ml.{audit,boundary,calibrate}/v1 JSON(L)
+                         graphula.ml.{audit,boundary,calibrate,uncertainty,trial_gate}/v1
 ```
 
 Why a process boundary instead of a Cargo workspace dependency?
@@ -64,7 +65,7 @@ Floating-point rounding in thresholds (`0.1 + 0.2 != 0.3`) causes silent boundar
 - `mine-boundary` invokes `graphula flip` per JSONL row. Because `graphula flip` exits with code `2` (while still emitting valid JSON with `"best": null`) when no boundary is reachable on the requested axis, `mine-boundary` accepts exit codes `{0, 2}` only when stdout parses as canonical JSON, mapping `"best": null` to `status: "unreachable_on_axis"`.
 - `calibrate` delegates directly to `graphula tune`, forwards optional M8 stability flags (`--min-margin`, `--held-out`, `--folds`, `--max-fpr`, `--min-precision`, `--min-recall`, `--strict-missing`), preserves exact rational intervals and `unresolved`/`outside_scope` tallies, and attaches a deterministic plateau fragility verdict (`fragile_spike` vs. `moderate_plateau` vs. `stable_plateau`).
 - `uncertainty` (`crates/graphula-ml-core/src/uncertainty.rs`) propagates 1D uniform noise boxes, 1D piecewise-constant confidence histograms (`graphula.ml.dist/v1`), and 2D uniform noise boxes through `graphula atlas` / `atlas2d`, integrating exact interval lengths and polygon `area_fraction`s in arbitrary-precision exact rationals (`crates/graphula-ml-core/src/exact.rs`) with zero Monte Carlo sampling and verifying total probability mass equals `1` fail-closed.
-- `trial-gate` (`crates/graphula-ml-core/src/trial_gate.rs`) separates deterministic pre-flight safety verification (zero-bypass override proofs via `audit-reward` + `eval`, cliff regression counts, exact `transition`/`batch --compare` blast radius) from live statistical promotion (bounded paired live trials with hard `--max-capital` enforcement and exact arbitrary-precision binomial sign-test combinatorics, capped at `MAX_BINOMIAL_TRIALS = 4096`), emitting a deterministic `PROMOTE`, `HOLD`, or `REJECT` record.
+- `trial-gate` (`crates/graphula-ml-core/src/trial_gate.rs`) separates deterministic pre-flight checks (1D per-axis zero-influence override invariance across all declared parameters around default non-target state via `audit-reward` + `eval`, failing closed on any unbounded parameter; informational cliff delta; exact `transition`/`batch --compare` blast radius) from live statistical promotion (bounded paired live trials with hard `--max-capital` enforcement and exact arbitrary-precision binomial sign-test combinatorics, capped at `MAX_BINOMIAL_TRIALS = 4096`), emitting a deterministic `PROMOTE`, `HOLD`, or `REJECT` record.
 
 ## 7. Language & SDK Hierarchy
 

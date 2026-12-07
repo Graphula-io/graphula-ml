@@ -7,7 +7,7 @@ Thank you for contributing to Graphula-ML. This repository builds an exact, zero
 - Rust toolchain (`cargo`, `rustc`, `rustfmt`, `clippy`)
 - Go 1.21+ (`CGO_ENABLED=0` stdlib-only SDK)
 - Python 3.10+ (stdlib-only wrapper and acceptance checks)
-- Compiled `graphula` CLI binary (`v0.1.0+`, on `PATH`, via `GRAPHULA_BIN`, or in a sibling `../graphula/target/release/graphula` checkout)
+- Compiled `graphula` CLI binary (`v0.1.0+` for core flows; Graphula M8 / `v0.2.0+` for `--min-margin`/`--held-out`/`--folds` exercised by `sh hack/ci.sh`, on `PATH`, via `GRAPHULA_BIN`, or in a sibling `../graphula/target/release/graphula` checkout)
 
 ## Local gate
 

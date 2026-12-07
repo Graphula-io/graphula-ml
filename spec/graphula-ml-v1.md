@@ -2,7 +2,7 @@
 
 Status: `v0.1.0-alpha.0` (verified locally across `M0`–`M1`).
 
-Graphula-ML defines two input schemas that compile deterministically into public [Graphula](https://github.com/Graphula-io/graphula) `graphula/v1` graphs, plus three canonical JSON output schemas produced by its auditing, boundary-mining, and calibration commands.
+Graphula-ML defines three input schemas (`graphula.ml.tree/v1`, `graphula.ml.rubric/v1`, and `graphula.ml.dist/v1`) plus paired trial JSONL records targeting public [Graphula](https://github.com/Graphula-io/graphula) `graphula/v1`, and five canonical JSON output schemas produced by its auditing, boundary-mining, calibration, uncertainty, and trial-gating commands.
 
 ## 1. Exact Scalar Rule (Global Invariant)
 
@@ -193,5 +193,5 @@ Each line represents one paired live trial where incumbent and candidate ran sid
 ### Output Schema: `graphula.ml.trial_gate/v1` (`trial-gate --json`)
 
 - `verdict`: `"PROMOTE"`, `"HOLD"`, or `"REJECT"`.
-- `pre_trial`: safety invariant proofs (`safety_passed`, per-invariant actual verdict + zero-influence axis pruning across all declared axes), cliff delta (`new_discontinuous_cliffs`), and exact blast radius (`transition` and/or `replay` drift fractions checked against `--max-blast-radius`).
+- `pre_trial`: 1D per-axis safety invariant checks across all declared parameters around default non-target state (`safety_passed`, per-invariant actual verdict, `skipped_unbounded_axes` rejected fail-closed, and zero-influence axis pruning; joint multi-axis or multi-circumstance interactions in arbitrary `graphula/v1` require explicit structural/2D checks), informational cliff delta (`new_discontinuous_cliffs`), and exact blast radius (`transition` and/or `replay` drift fractions checked against `--max-blast-radius`).
 - `live_trials`: discordant head-to-head counts (`candidate_wins_discordant`, `incumbent_wins_discordant`, `ties`), exact arbitrary-precision one-sided binomial sign-test p-values (`exact_p_value_candidate_better`, `exact_p_value_incumbent_better`, max `4096` discordant pairs), exact `net_outcome_delta_exact`, `max_capital_observed`, and `capital_cap_breaches`.
