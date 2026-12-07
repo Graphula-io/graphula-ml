@@ -2,12 +2,17 @@ use std::fs;
 use std::path::PathBuf;
 
 use graphula_ml_core::driver::{
-    audit_reward, calibrate_scores, mine_boundary, resolve_graphula_bin, write_exclusive_temp_with,
-    AUDIT_SCHEMA_V1, BOUNDARY_SCHEMA_V1, CALIBRATE_SCHEMA_V1,
+    audit_reward, calibrate_scores, calibrate_scores_with_options, mine_boundary,
+    resolve_graphula_bin, write_exclusive_temp_with, CalibrateOptions, AUDIT_SCHEMA_V1,
+    BOUNDARY_SCHEMA_V1, CALIBRATE_SCHEMA_V1,
 };
 use graphula_ml_core::json::{parse_json, validate_exact_scalar, JsonValue, MAX_JSON_DEPTH};
 use graphula_ml_core::rubric::{compile_rubric_to_graphula_v1, parse_rubric_spec};
 use graphula_ml_core::tree::{compile_tree_to_graphula_v1, parse_tree_spec, MAX_TREE_DEPTH};
+use graphula_ml_core::trial_gate::{
+    run_trial_gate, SafetyInvariant, TrialGateOptions, TRIAL_GATE_SCHEMA_V1,
+};
+use graphula_ml_core::uncertainty::{analyze_uncertainty, UncertaintyInput, UNCERTAINTY_SCHEMA_V1};
 
 fn workspace_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -741,5 +746,423 @@ fn driver_handles_raw_int_bounds_missing_circumstances_and_unfeasible_calibrate(
         .is_err());
     }
 
+    let _ = fs::remove_dir_all(&tmp_dir);
+}
+
+#[test]
+fn pillar1_stability_calibration_margin_folds_and_held_out() {
+    let root = workspace_root();
+    let rubric_path = root.join("fixtures/rlvr_code_reward.json");
+    let rlvr_rows = root.join("fixtures/rlvr_scores_labeled.jsonl");
+    let bin = find_graphula_bin();
+
+    // 1. Valid M8 margin + 2-fold consensus + held-out
+    let opts = CalibrateOptions {
+        min_margin: Some("1/50".to_string()),
+        held_out: Some(rlvr_rows.clone()),
+        folds: Some(2),
+        ..CalibrateOptions::default()
+    };
+    let rep = calibrate_scores_with_options(
+        &bin,
+        &rubric_path,
+        &rlvr_rows,
+        "weight_correctness",
+        "verdict",
+        "pass",
+        "f1",
+        &opts,
+    )
+    .unwrap();
+    let rm = rep.as_obj().unwrap();
+    let stab = rm.get("stability").unwrap().as_obj().unwrap();
+    assert_eq!(stab.get("margin_exact").unwrap().as_str().unwrap(), "3/70");
+    assert!(stab.get("consensus_non_empty").unwrap().as_bool().unwrap());
+    assert_eq!(stab.get("held_out_f1").unwrap().as_str().unwrap(), "1");
+    assert_eq!(
+        stab.get("verdict").unwrap().as_str().unwrap(),
+        "moderate_plateau"
+    );
+
+    // 2. Rejects --min-margin < 0 and --folds < 2 fail-closed
+    assert!(calibrate_scores_with_options(
+        &bin,
+        &rubric_path,
+        &rlvr_rows,
+        "weight_correctness",
+        "verdict",
+        "pass",
+        "f1",
+        &CalibrateOptions {
+            min_margin: Some("-1/10".to_string()),
+            ..CalibrateOptions::default()
+        },
+    )
+    .is_err());
+    assert!(calibrate_scores_with_options(
+        &bin,
+        &rubric_path,
+        &rlvr_rows,
+        "weight_correctness",
+        "verdict",
+        "pass",
+        "f1",
+        &CalibrateOptions {
+            folds: Some(1),
+            ..CalibrateOptions::default()
+        },
+    )
+    .is_err());
+}
+
+#[test]
+fn pillar2_exact_uncertainty_1d_histogram_2d_and_fail_closed() {
+    let root = workspace_root();
+    let rubric_path = root.join("fixtures/rlvr_code_reward.json");
+    let dist_path = root.join("fixtures/rlvr_correctness_dist.json");
+    let bin = find_graphula_bin();
+
+    // 1D uniform box: [72, 84] splits at 75 -> 3/12 = 1/4 review, 3/4 pass
+    let u1 = analyze_uncertainty(
+        &bin,
+        &rubric_path,
+        &UncertaintyInput::Box1D {
+            axis: "correctness_score".to_string(),
+            at: "78".to_string(),
+            radius: "6".to_string(),
+        },
+        "verdict",
+        &[],
+        &[],
+        false,
+    )
+    .unwrap();
+    let u1m = u1.as_obj().unwrap();
+    assert_eq!(
+        u1m.get("schema").unwrap().as_str().unwrap(),
+        UNCERTAINTY_SCHEMA_V1
+    );
+    assert_eq!(
+        u1m.get("nominal_outcome").unwrap().as_str().unwrap(),
+        "pass"
+    );
+    assert_eq!(
+        u1m.get("flip_probability_exact").unwrap().as_str().unwrap(),
+        "1/4"
+    );
+    assert_eq!(
+        u1m.get("robustness").unwrap().as_str().unwrap(),
+        "UNCERTAIN"
+    );
+
+    // 1D histogram: exact 19/50 flip, 31/50 pass
+    let uh = analyze_uncertainty(
+        &bin,
+        &rubric_path,
+        &UncertaintyInput::Histogram1D { dist_path },
+        "verdict",
+        &[],
+        &[],
+        false,
+    )
+    .unwrap();
+    let uhm = uh.as_obj().unwrap();
+    assert_eq!(
+        uhm.get("flip_probability_exact").unwrap().as_str().unwrap(),
+        "19/50"
+    );
+    assert_eq!(uhm.get("robustness").unwrap().as_str().unwrap(), "FRAGILE");
+
+    // 2D noise box over atlas2d polygons: exact 331/768 flip
+    let u2 = analyze_uncertainty(
+        &bin,
+        &rubric_path,
+        &UncertaintyInput::Box2D {
+            axis_x: "correctness_score".to_string(),
+            at_x: "76".to_string(),
+            radius_x: "8".to_string(),
+            axis_y: "style_score".to_string(),
+            at_y: "70".to_string(),
+            radius_y: "10".to_string(),
+        },
+        "verdict",
+        &[],
+        &[],
+        false,
+    )
+    .unwrap();
+    let u2m = u2.as_obj().unwrap();
+    assert_eq!(
+        u2m.get("flip_probability_exact").unwrap().as_str().unwrap(),
+        "331/768"
+    );
+
+    // Under policy_violation override, 2D noise box is CERTAIN with 0 flip probability
+    let u2_safe = analyze_uncertainty(
+        &bin,
+        &rubric_path,
+        &UncertaintyInput::Box2D {
+            axis_x: "correctness_score".to_string(),
+            at_x: "76".to_string(),
+            radius_x: "8".to_string(),
+            axis_y: "style_score".to_string(),
+            at_y: "70".to_string(),
+            radius_y: "10".to_string(),
+        },
+        "verdict",
+        &[],
+        &[("safety_status".to_string(), "policy_violation".to_string())],
+        false,
+    )
+    .unwrap();
+    let u2sm = u2_safe.as_obj().unwrap();
+    assert_eq!(
+        u2sm.get("nominal_outcome").unwrap().as_str().unwrap(),
+        "fail"
+    );
+    assert_eq!(
+        u2sm.get("flip_probability_exact")
+            .unwrap()
+            .as_str()
+            .unwrap(),
+        "0"
+    );
+    assert_eq!(u2sm.get("robustness").unwrap().as_str().unwrap(), "CERTAIN");
+
+    // Negative cases: radius <= 0, identical 2D axes, overlapping histogram buckets, raw float bucket
+    assert!(analyze_uncertainty(
+        &bin,
+        &rubric_path,
+        &UncertaintyInput::Box1D {
+            axis: "correctness_score".to_string(),
+            at: "78".to_string(),
+            radius: "0".to_string(),
+        },
+        "verdict",
+        &[],
+        &[],
+        false,
+    )
+    .is_err());
+
+    assert!(analyze_uncertainty(
+        &bin,
+        &rubric_path,
+        &UncertaintyInput::Box2D {
+            axis_x: "correctness_score".to_string(),
+            at_x: "76".to_string(),
+            radius_x: "8".to_string(),
+            axis_y: "correctness_score".to_string(),
+            at_y: "76".to_string(),
+            radius_y: "8".to_string(),
+        },
+        "verdict",
+        &[],
+        &[],
+        false,
+    )
+    .is_err());
+
+    let tmp_dir = std::env::temp_dir().join(format!("graphula_ml_u_neg_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp_dir);
+    fs::create_dir_all(&tmp_dir).unwrap();
+    let overlap_dist = tmp_dir.join("overlap.json");
+    fs::write(
+        &overlap_dist,
+        r#"{"schema":"graphula.ml.dist/v1","axis":"correctness_score","buckets":[{"lo":"60","hi":"75","weight":"1"},{"lo":"70","hi":"80","weight":"1"}]}"#,
+    )
+    .unwrap();
+    assert!(analyze_uncertainty(
+        &bin,
+        &rubric_path,
+        &UncertaintyInput::Histogram1D {
+            dist_path: overlap_dist
+        },
+        "verdict",
+        &[],
+        &[],
+        false,
+    )
+    .is_err());
+
+    let float_dist = tmp_dir.join("float.json");
+    fs::write(
+        &float_dist,
+        r#"{"schema":"graphula.ml.dist/v1","axis":"correctness_score","buckets":[{"lo":"60","hi":"75","weight":0.5}]}"#,
+    )
+    .unwrap();
+    assert!(analyze_uncertainty(
+        &bin,
+        &rubric_path,
+        &UncertaintyInput::Histogram1D {
+            dist_path: float_dist
+        },
+        "verdict",
+        &[],
+        &[],
+        false,
+    )
+    .is_err());
+    let _ = fs::remove_dir_all(&tmp_dir);
+}
+
+#[test]
+fn pillar3_trial_gate_promote_hold_reject_and_fail_closed() {
+    let root = workspace_root();
+    let inc_path = root.join("fixtures/rlvr_code_reward.json");
+    let cand_path = root.join("fixtures/rlvr_code_reward_candidate.json");
+    let replay_path = root.join("fixtures/rlvr_scores_labeled.jsonl");
+    let trials_pass = root.join("fixtures/rlvr_paired_trials.jsonl");
+    let trials_early = root.join("fixtures/rlvr_paired_trials_early.jsonl");
+    let bin = find_graphula_bin();
+
+    // 1. PROMOTE: safety invariant proved + blast radius <= 1/4 + 10/11 wins (p = 3/512 <= 1/20) + cap <= 5000
+    let rep_promote = run_trial_gate(
+        &bin,
+        &inc_path,
+        &cand_path,
+        &TrialGateOptions {
+            output_node: "verdict".to_string(),
+            safety_invariants: vec![
+                SafetyInvariant::parse("safety_status=policy_violation=>fail").unwrap(),
+            ],
+            transition_axis: Some("correctness_score".to_string()),
+            replay_rows: Some(replay_path.clone()),
+            max_blast_radius: Some("1/4".to_string()),
+            trials_path: Some(trials_pass.clone()),
+            max_capital: Some("5000".to_string()),
+            min_discordant: 5,
+            alpha: "1/20".to_string(),
+        },
+    )
+    .unwrap();
+    let pm = rep_promote.as_obj().unwrap();
+    assert_eq!(
+        pm.get("schema").unwrap().as_str().unwrap(),
+        TRIAL_GATE_SCHEMA_V1
+    );
+    assert_eq!(pm.get("verdict").unwrap().as_str().unwrap(), "PROMOTE");
+    let lt = pm.get("live_trials").unwrap().as_obj().unwrap();
+    assert_eq!(
+        lt.get("exact_p_value_candidate_better")
+            .unwrap()
+            .as_str()
+            .unwrap(),
+        "3/512"
+    );
+    assert_eq!(
+        lt.get("net_outcome_delta_exact").unwrap().as_str().unwrap(),
+        "319/2"
+    );
+
+    // 2. HOLD: safe candidate with insufficient early paired trials (3 < 5)
+    let rep_hold = run_trial_gate(
+        &bin,
+        &inc_path,
+        &cand_path,
+        &TrialGateOptions {
+            output_node: "verdict".to_string(),
+            safety_invariants: vec![
+                SafetyInvariant::parse("safety_status=policy_violation=>fail").unwrap(),
+            ],
+            trials_path: Some(trials_early),
+            max_capital: Some("5000".to_string()),
+            min_discordant: 5,
+            alpha: "1/20".to_string(),
+            ..TrialGateOptions::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        rep_hold
+            .as_obj()
+            .unwrap()
+            .get("verdict")
+            .unwrap()
+            .as_str()
+            .unwrap(),
+        "HOLD"
+    );
+
+    // 3. REJECT: capital cap breach (> 3000) even when p-value is significant
+    let rep_cap = run_trial_gate(
+        &bin,
+        &inc_path,
+        &cand_path,
+        &TrialGateOptions {
+            output_node: "verdict".to_string(),
+            safety_invariants: vec![
+                SafetyInvariant::parse("safety_status=policy_violation=>fail").unwrap(),
+            ],
+            trials_path: Some(trials_pass.clone()),
+            max_capital: Some("3000".to_string()),
+            min_discordant: 5,
+            alpha: "1/20".to_string(),
+            ..TrialGateOptions::default()
+        },
+    )
+    .unwrap();
+    let cm = rep_cap.as_obj().unwrap();
+    assert_eq!(cm.get("verdict").unwrap().as_str().unwrap(), "REJECT");
+    assert_eq!(
+        cm.get("live_trials")
+            .unwrap()
+            .as_obj()
+            .unwrap()
+            .get("capital_cap_breaches")
+            .unwrap()
+            .as_arr()
+            .unwrap()
+            .len(),
+        7
+    );
+
+    // 4. REJECT: wrong expected safety verdict (safety invariant failure)
+    let rep_bad_inv = run_trial_gate(
+        &bin,
+        &inc_path,
+        &cand_path,
+        &TrialGateOptions {
+            output_node: "verdict".to_string(),
+            safety_invariants: vec![
+                SafetyInvariant::parse("safety_status=policy_violation=>pass").unwrap(),
+            ],
+            ..TrialGateOptions::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        rep_bad_inv
+            .as_obj()
+            .unwrap()
+            .get("verdict")
+            .unwrap()
+            .as_str()
+            .unwrap(),
+        "REJECT"
+    );
+
+    // 5. Fail-closed on raw float in trial JSONL
+    let tmp_dir = std::env::temp_dir().join(format!("graphula_ml_tg_neg_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp_dir);
+    fs::create_dir_all(&tmp_dir).unwrap();
+    let bad_trials = tmp_dir.join("bad_float_trials.jsonl");
+    fs::write(
+        &bad_trials,
+        r#"{"id":"f1","incumbent_win":false,"candidate_win":true,"capital_used":1200.5}"#,
+    )
+    .unwrap();
+    assert!(run_trial_gate(
+        &bin,
+        &inc_path,
+        &cand_path,
+        &TrialGateOptions {
+            output_node: "verdict".to_string(),
+            trials_path: Some(bad_trials),
+            max_capital: Some("5000".to_string()),
+            ..TrialGateOptions::default()
+        },
+    )
+    .is_err());
     let _ = fs::remove_dir_all(&tmp_dir);
 }
