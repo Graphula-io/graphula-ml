@@ -1,7 +1,10 @@
 pub mod driver;
+pub mod exact;
 pub mod json;
 pub mod rubric;
 pub mod tree;
+pub mod trial_gate;
+pub mod uncertainty;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 

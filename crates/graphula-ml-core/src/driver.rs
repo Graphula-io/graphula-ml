@@ -15,7 +15,8 @@ use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::json::{jstr, obj, parse_json, JsonValue};
+use crate::exact::ExactRat;
+use crate::json::{jstr, obj, parse_json, validate_exact_scalar, JsonValue};
 use crate::rubric::{compile_rubric_to_graphula_v1, parse_rubric_spec, RUBRIC_SCHEMA_V1};
 use crate::tree::{
     compile_tree_to_graphula_v1, parse_tree_spec, GRAPHULA_SCHEMA_V1, TREE_SCHEMA_V1,
@@ -98,7 +99,7 @@ where
     Err("exhausted 64 attempts creating exclusive temporary graph file".to_string())
 }
 
-fn validate_key(kind: &str, key: &str) -> Result<(), String> {
+pub(crate) fn validate_key(kind: &str, key: &str) -> Result<(), String> {
     if key.trim().is_empty() {
         return Err(format!("{} key must not be empty", kind));
     }
@@ -265,7 +266,7 @@ pub fn run_graphula_json(bin: &str, args: &[String]) -> Result<JsonValue, String
 
 /// Runs `graphula` and parses canonical JSON stdout for any exit code in `ok_codes`.
 /// Any other exit code or unparseable stdout fails closed.
-fn run_graphula_json_with_codes(
+pub(crate) fn run_graphula_json_with_codes(
     bin: &str,
     args: &[String],
     ok_codes: &[i32],
@@ -600,6 +601,18 @@ pub fn mine_boundary(
     Ok(mined)
 }
 
+/// Optional stability, constraint, held-out, and k-fold options for `calibrate_scores_with_options`.
+#[derive(Debug, Clone, Default)]
+pub struct CalibrateOptions {
+    pub min_margin: Option<String>,
+    pub held_out: Option<PathBuf>,
+    pub folds: Option<usize>,
+    pub max_fpr: Option<String>,
+    pub min_precision: Option<String>,
+    pub min_recall: Option<String>,
+    pub strict_missing: bool,
+}
+
 /// Calibrates a model/rubric threshold or weight continuously over labeled JSONL via `graphula tune`.
 pub fn calibrate_scores(
     graphula_bin: &str,
@@ -610,9 +623,34 @@ pub fn calibrate_scores(
     positive_label: &str,
     objective: &str,
 ) -> Result<JsonValue, String> {
+    calibrate_scores_with_options(
+        graphula_bin,
+        input_path,
+        rows_path,
+        param,
+        output_node,
+        positive_label,
+        objective,
+        &CalibrateOptions::default(),
+    )
+}
+
+/// Calibrates a model/rubric parameter continuously with optional M8 margin, k-fold consensus,
+/// held-out evaluation, and metric constraints, attaching an exact rational `stability` verdict.
+#[allow(clippy::too_many_arguments)]
+pub fn calibrate_scores_with_options(
+    graphula_bin: &str,
+    input_path: &Path,
+    rows_path: &Path,
+    param: &str,
+    output_node: &str,
+    positive_label: &str,
+    objective: &str,
+    opts: &CalibrateOptions,
+) -> Result<JsonValue, String> {
     validate_key("param", param)?;
     let resolved = resolve_to_graphula_v1(input_path)?;
-    let targs = vec![
+    let mut targs = vec![
         "tune".to_string(),
         resolved.path.to_string_lossy().into_owned(),
         "--input".to_string(),
@@ -625,14 +663,159 @@ pub fn calibrate_scores(
         positive_label.to_string(),
         "--objective".to_string(),
         objective.to_string(),
-        "--json".to_string(),
     ];
+    if let Some(ref mm) = opts.min_margin {
+        validate_exact_scalar(mm).map_err(|e| format!("invalid --min-margin '{}': {}", mm, e))?;
+        let r = ExactRat::parse_exact(mm)?;
+        if r.is_negative() {
+            return Err(format!("--min-margin must be >= 0, got '{}'", mm));
+        }
+        targs.push("--min-margin".to_string());
+        targs.push(mm.clone());
+    }
+    if let Some(ref mf) = opts.max_fpr {
+        validate_exact_scalar(mf).map_err(|e| format!("invalid --max-fpr '{}': {}", mf, e))?;
+        targs.push("--max-fpr".to_string());
+        targs.push(mf.clone());
+    }
+    if let Some(ref mp) = opts.min_precision {
+        validate_exact_scalar(mp)
+            .map_err(|e| format!("invalid --min-precision '{}': {}", mp, e))?;
+        targs.push("--min-precision".to_string());
+        targs.push(mp.clone());
+    }
+    if let Some(ref mr) = opts.min_recall {
+        validate_exact_scalar(mr).map_err(|e| format!("invalid --min-recall '{}': {}", mr, e))?;
+        targs.push("--min-recall".to_string());
+        targs.push(mr.clone());
+    }
+    if let Some(ref ho) = opts.held_out {
+        targs.push("--held-out".to_string());
+        targs.push(ho.to_string_lossy().into_owned());
+    }
+    if let Some(k) = opts.folds {
+        if k < 2 {
+            return Err(format!("--folds must be >= 2, got {}", k));
+        }
+        targs.push("--folds".to_string());
+        targs.push(k.to_string());
+    }
+    if opts.strict_missing {
+        targs.push("--strict-missing".to_string());
+    }
+    targs.push("--json".to_string());
+
     // Exit code 2 from `graphula tune` denotes no feasible interval while emitting valid JSON (`best: null`).
     let tune_json = run_graphula_json_with_codes(graphula_bin, &targs, &[0, 2])?;
+    let stability = build_calibrate_stability(&tune_json);
     Ok(obj(vec![
         ("schema", jstr(CALIBRATE_SCHEMA_V1)),
         ("graph_id", jstr(&resolved.graph_id)),
         ("source_schema", jstr(&resolved.source_schema)),
+        ("stability", stability),
         ("tune", tune_json),
     ]))
+}
+
+fn build_calibrate_stability(tune_json: &JsonValue) -> JsonValue {
+    let Ok(tm) = tune_json.as_obj() else {
+        return obj(vec![
+            ("has_feasible_interval", JsonValue::Bool(false)),
+            ("verdict", jstr("infeasible")),
+        ]);
+    };
+    let best_obj = tm.get("best").and_then(|v| v.as_obj().ok());
+    let Some(bm) = best_obj else {
+        return obj(vec![
+            ("has_feasible_interval", JsonValue::Bool(false)),
+            ("margin_exact", JsonValue::Null),
+            ("consensus_non_empty", JsonValue::Null),
+            ("held_out_f1", JsonValue::Null),
+            ("verdict", jstr("infeasible")),
+        ]);
+    };
+
+    // Read M8 `margin` directly when present; fall back to exact `width / (2 * (hi - lo))` for v0.1.0 compatibility.
+    let margin_rat: Option<ExactRat> = bm
+        .get("margin")
+        .and_then(|v| v.as_str().ok())
+        .and_then(|s| ExactRat::parse_exact(s).ok())
+        .or_else(|| {
+            let width = bm
+                .get("width")
+                .and_then(|v| v.as_str().ok())
+                .and_then(|s| ExactRat::parse_exact(s).ok())?;
+            let lo = tm
+                .get("lo")
+                .and_then(|v| v.as_str().ok())
+                .and_then(|s| ExactRat::parse_exact(s).ok())?;
+            let hi = tm
+                .get("hi")
+                .and_then(|v| v.as_str().ok())
+                .and_then(|s| ExactRat::parse_exact(s).ok())?;
+            let span = hi.sub(&lo);
+            if !span.is_positive() {
+                return Some(ExactRat::zero());
+            }
+            width.div(&span.mul(&ExactRat::from_int(2))).ok()
+        });
+
+    let consensus_non_empty: Option<bool> = tm
+        .get("kfold")
+        .and_then(|v| v.as_obj().ok())
+        .and_then(|kf| kf.get("consensus"))
+        .and_then(|v| v.as_obj().ok())
+        .and_then(|c| c.get("empty"))
+        .and_then(|v| v.as_bool().ok())
+        .map(|empty| !empty);
+
+    let held_out_f1 = tm
+        .get("held_out")
+        .and_then(|v| v.as_obj().ok())
+        .and_then(|ho| ho.get("f1"))
+        .and_then(|v| v.as_str().ok())
+        .map(jstr)
+        .unwrap_or(JsonValue::Null);
+
+    let two_pct = ExactRat::parse_exact("1/50").unwrap();
+    let five_pct = ExactRat::parse_exact("1/20").unwrap();
+    let verdict = if consensus_non_empty == Some(false) {
+        "unstable_no_fold_consensus"
+    } else if let Some(ref m) = margin_rat {
+        if m < &two_pct {
+            "fragile_spike"
+        } else if m < &five_pct {
+            "moderate_plateau"
+        } else {
+            "stable_plateau"
+        }
+    } else {
+        "unknown_margin"
+    };
+
+    obj(vec![
+        ("has_feasible_interval", JsonValue::Bool(true)),
+        (
+            "margin_exact",
+            margin_rat
+                .as_ref()
+                .map(|m| jstr(m.to_exact_string()))
+                .unwrap_or(JsonValue::Null),
+        ),
+        (
+            "margin_decimal",
+            margin_rat
+                .as_ref()
+                .map(|m| jstr(m.to_decimal_approx(6)))
+                .unwrap_or(JsonValue::Null),
+        ),
+        (
+            "consensus_non_empty",
+            consensus_non_empty
+                .map(JsonValue::Bool)
+                .unwrap_or(JsonValue::Null),
+        ),
+        ("held_out_f1", held_out_f1),
+        ("verdict", jstr(verdict)),
+    ])
 }
