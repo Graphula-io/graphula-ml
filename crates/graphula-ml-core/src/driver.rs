@@ -34,7 +34,8 @@ pub struct ResolvedGraph {
     pub path: PathBuf,
     pub graph_id: String,
     pub source_schema: String,
-    pub declared_params: Vec<(String, String, String)>, // (name, min, max)
+    pub declared_params: Vec<(String, String, String)>, // bounded (name, min, max)
+    pub total_param_count: usize,                       // all params (bounded + unbounded)
     pub default_outputs: Vec<String>,
     temp_file: Option<PathBuf>,
 }
@@ -187,20 +188,24 @@ pub fn resolve_to_graphula_v1(input_path: &Path) -> Result<ResolvedGraph, String
         .to_string();
 
     let mut declared_params = Vec::new();
+    let mut total_param_count = 0usize;
     if let Some(arr) = cm.get("params").and_then(|v| v.as_arr().ok()) {
+        total_param_count = arr.len();
         for item in arr {
             let pm = item
                 .as_obj()
                 .map_err(|e| format!("invalid param entry in {}: {}", graph_id, e))?;
             if let Some(name) = pm.get("name").and_then(|v| v.as_str().ok()) {
                 if let (Some(lo_v), Some(hi_v)) = (pm.get("min"), pm.get("max")) {
-                    let lo = lo_v
-                        .as_exact_scalar_str()
-                        .map_err(|e| format!("param '{}' min: {}", name, e))?;
-                    let hi = hi_v
-                        .as_exact_scalar_str()
-                        .map_err(|e| format!("param '{}' max: {}", name, e))?;
-                    declared_params.push((name.to_string(), lo, hi));
+                    if !matches!(lo_v, JsonValue::Null) && !matches!(hi_v, JsonValue::Null) {
+                        let lo = lo_v
+                            .as_exact_scalar_str()
+                            .map_err(|e| format!("param '{}' min: {}", name, e))?;
+                        let hi = hi_v
+                            .as_exact_scalar_str()
+                            .map_err(|e| format!("param '{}' max: {}", name, e))?;
+                        declared_params.push((name.to_string(), lo, hi));
+                    }
                 }
             }
         }
@@ -245,6 +250,7 @@ pub fn resolve_to_graphula_v1(input_path: &Path) -> Result<ResolvedGraph, String
             graph_id,
             source_schema: schema,
             declared_params,
+            total_param_count,
             default_outputs,
             temp_file: Some(tmp),
         })
@@ -254,6 +260,7 @@ pub fn resolve_to_graphula_v1(input_path: &Path) -> Result<ResolvedGraph, String
             graph_id,
             source_schema: schema,
             declared_params,
+            total_param_count,
             default_outputs,
             temp_file: None,
         })
@@ -729,6 +736,7 @@ fn build_calibrate_stability(tune_json: &JsonValue) -> JsonValue {
         return obj(vec![
             ("has_feasible_interval", JsonValue::Bool(false)),
             ("margin_exact", JsonValue::Null),
+            ("margin_decimal", JsonValue::Null),
             ("consensus_non_empty", JsonValue::Null),
             ("held_out_f1", JsonValue::Null),
             ("verdict", jstr("infeasible")),

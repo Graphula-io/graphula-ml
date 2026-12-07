@@ -525,7 +525,7 @@ fn run(args: &[String]) -> Result<(), String> {
             }
             let spec = if let Some(dp) = dist {
                 UncertaintyInput::Histogram1D { dist_path: dp }
-            } else if axis.is_some() {
+            } else if axis.is_some() || at.is_some() || radius.is_some() {
                 UncertaintyInput::Box1D {
                     axis: axis.ok_or("1D uncertainty requires --axis")?,
                     at: at.ok_or("1D uncertainty requires --at")?,

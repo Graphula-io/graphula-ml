@@ -1,10 +1,12 @@
-//! Pre-trial safety & blast-radius verification plus exact paired live-trial
+//! Pre-trial safety & blast-radius checks plus exact paired live-trial
 //! statistical promotion gate (`graphula.ml.trial_gate/v1`).
 //!
-//! Combines deterministic pre-flight rule proofs (zero-bypass safety overrides,
-//! cliff regressions, exact transition/replay blast radius) with bounded paired
-//! live-trial auditing (capital-cap enforcement + exact binomial sign-test
-//! combinatorics in arbitrary-precision rational arithmetic).
+//! Combines deterministic pre-flight checks (1D per-axis zero-influence override
+//! invariance across all declared parameters around default non-target state,
+//! rejecting any unbounded parameter; informational cliff delta; exact
+//! transition/replay blast radius) with bounded paired live-trial auditing
+//! (capital-cap enforcement + exact binomial sign-test combinatorics in
+//! arbitrary-precision rational arithmetic).
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -147,7 +149,8 @@ pub fn run_trial_gate(
     let mut reasons: Vec<String> = Vec::new();
     let mut reject = false;
 
-    // 2. Stage A1: Hard safety invariant proofs (zero bypasses on candidate)
+    // 2. Stage A1: Per-axis zero-influence safety invariant checks across all declared parameters
+    // (rejects any unbounded parameter skipped by `rank-axes`).
     let mut inv_reports = Vec::new();
     let mut safety_passed = true;
     for inv in &opts.safety_invariants {
@@ -168,7 +171,14 @@ pub fn run_trial_gate(
             .and_then(|v| v.as_arr().ok())
             .map(|a| a.len())
             .unwrap_or(0);
-        let all_pruned = pruned_count == cand.declared_params.len();
+        let skipped_unbounded = sam
+            .get("axis_ranking")
+            .and_then(|v| v.as_obj().ok())
+            .and_then(|rm| rm.get("skipped_unbounded_axes"))
+            .and_then(|v| v.as_arr().ok())
+            .map(|a| a.len())
+            .unwrap_or(0);
+        let all_pruned = skipped_unbounded == 0 && pruned_count == cand.total_param_count;
 
         // Confirm exact verdict at nominal point under safety circumstance
         let eval_args = vec![
@@ -197,7 +207,7 @@ pub fn run_trial_gate(
                         .and_then(|v| v.as_str().ok())
                         .map(|s| s.to_string()),
                     "unresolved" => Some("<unresolved>".to_string()),
-                    "outside_scope" => Some("<outside_scope>".to_string()),
+                    "outsideScope" | "outside_scope" => Some("<outside_scope>".to_string()),
                     _ => None,
                 }
             })
@@ -209,7 +219,7 @@ pub fn run_trial_gate(
             safety_passed = false;
             reject = true;
             reasons.push(format!(
-                "safety invariant {}={} => {} failed (actual={}, cliffs={}, flips={}, pruned={}/{})",
+                "safety invariant {}={} => {} failed (actual={}, cliffs={}, flips={}, pruned={}/{}, skipped_unbounded={})",
                 inv.circumstance,
                 inv.value,
                 inv.expected_verdict,
@@ -217,7 +227,8 @@ pub fn run_trial_gate(
                 sa_cliffs,
                 sa_flips,
                 pruned_count,
-                cand.declared_params.len()
+                cand.total_param_count,
+                skipped_unbounded
             ));
         }
         inv_reports.push(obj(vec![
@@ -228,9 +239,10 @@ pub fn run_trial_gate(
             ("cliffs", JsonValue::Int(sa_cliffs)),
             ("label_flips", JsonValue::Int(sa_flips)),
             ("pruned_axes", JsonValue::Int(pruned_count as i128)),
+            ("total_axes", JsonValue::Int(cand.total_param_count as i128)),
             (
-                "total_axes",
-                JsonValue::Int(cand.declared_params.len() as i128),
+                "skipped_unbounded_axes",
+                JsonValue::Int(skipped_unbounded as i128),
             ),
             ("all_axes_pruned", JsonValue::Bool(all_pruned)),
             ("passed", JsonValue::Bool(passed)),
@@ -333,9 +345,13 @@ pub fn run_trial_gate(
             .and_then(|v| v.as_i128().ok())
             .unwrap_or(0);
         let total = bm
-            .get("items")
-            .and_then(|v| v.as_arr().ok())
-            .map(|a| a.len() as i128)
+            .get("total_records")
+            .and_then(|v| v.as_i128().ok())
+            .or_else(|| {
+                bm.get("items")
+                    .and_then(|v| v.as_arr().ok())
+                    .map(|a| a.len() as i128)
+            })
             .unwrap_or(0);
         let drift_frac = if total > 0 {
             ExactRat::from_int(drifted).div(&ExactRat::from_int(total))?
@@ -426,7 +442,7 @@ pub fn run_trial_gate(
                 ));
             }
 
-            // Optional numeric outcome delta (exact PnL / reward fills)
+            // Optional numeric outcome delta (exact reward / cost deltas)
             let numeric_pair = match (rm.get("incumbent_outcome"), rm.get("candidate_outcome")) {
                 (Some(iv), Some(cv)) => {
                     let is = iv
