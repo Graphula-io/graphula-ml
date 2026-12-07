@@ -244,6 +244,16 @@ class GraphulaMLPythonTest(unittest.TestCase):
         self.assertEqual(tg["verdict"], "PROMOTE")
         self.assertEqual(tg["live_trials"]["exact_p_value_candidate_better"], "3/512")
 
+        # Mode exclusivity and negative-integer guards
+        with self.assertRaises(ValueError):
+            client.uncertainty(rubric, output="verdict", dist=dist, axis="correctness_score", at="78", radius="6")
+        with self.assertRaises(ValueError):
+            client.uncertainty(rubric, output="verdict", axis="correctness_score")
+        with self.assertRaises(ValueError):
+            client.calibrate(rubric, rows, param="weight_correctness", output="verdict", positive="pass", folds=-2)
+        with self.assertRaises(ValueError):
+            client.trial_gate(rubric, cand, output="verdict", min_discordant=-1)
+
 
 if __name__ == "__main__":
     unittest.main()

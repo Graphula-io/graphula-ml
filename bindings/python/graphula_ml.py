@@ -358,6 +358,8 @@ class GraphulaMLClient:
         if held_out is not None:
             args.extend(["--held-out", str(held_out)])
         if folds is not None:
+            if isinstance(folds, bool) or folds < 2:
+                raise ValueError(f"folds must be an integer >= 2, got {folds!r}")
             args.extend(["--folds", str(folds)])
         if max_fpr:
             args.extend(["--max-fpr", max_fpr])
@@ -390,15 +392,33 @@ class GraphulaMLClient:
         circumstances: Mapping[str, str] | None = None,
         strict_missing: bool = False,
     ) -> dict[str, Any]:
+        has_dist = dist is not None
+        has_1d = any(v is not None for v in (axis, at, radius))
+        has_2d = any(v is not None for v in (axis_x, at_x, radius_x, axis_y, at_y, radius_y))
+        if int(has_dist) + int(has_1d) + int(has_2d) != 1:
+            raise ValueError(
+                "uncertainty requires exactly one mode: dist, (axis/at/radius), or (axis_x/at_x/radius_x + axis_y/at_y/radius_y)"
+            )
         args = ["uncertainty", str(input_path), "--output", output]
-        if dist is not None:
+        if has_dist:
             args.extend(["--dist", str(dist)])
-        elif axis is not None:
+        elif has_1d:
+            if not axis or at is None or radius is None:
+                raise ValueError("1D uncertainty requires axis, at, and radius")
             _validate_kv_key("axis", axis)
             args.extend(["--axis", axis, "--at", str(at), "--radius", str(radius)])
         else:
-            if not axis_x or not axis_y:
-                raise ValueError("uncertainty requires dist, (axis/at/radius), or (axis_x/axis_y)")
+            if (
+                not axis_x
+                or not axis_y
+                or at_x is None
+                or radius_x is None
+                or at_y is None
+                or radius_y is None
+            ):
+                raise ValueError(
+                    "2D uncertainty requires axis_x, at_x, radius_x, axis_y, at_y, and radius_y"
+                )
             _validate_kv_key("axis-x", axis_x)
             _validate_kv_key("axis-y", axis_y)
             args.extend(
@@ -459,6 +479,8 @@ class GraphulaMLClient:
         if max_capital:
             args.extend(["--max-capital", max_capital])
         if min_discordant is not None:
+            if isinstance(min_discordant, bool) or min_discordant < 0:
+                raise ValueError(f"min_discordant must be an integer >= 0, got {min_discordant!r}")
             args.extend(["--min-discordant", str(min_discordant)])
         if alpha:
             args.extend(["--alpha", alpha])

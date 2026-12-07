@@ -1166,3 +1166,315 @@ fn pillar3_trial_gate_promote_hold_reject_and_fail_closed() {
     .is_err());
     let _ = fs::remove_dir_all(&tmp_dir);
 }
+
+#[test]
+fn blockers_outside_scope_2d_numeric_and_unbounded_safety_bypass() {
+    let root = workspace_root();
+    let rubric_path = root.join("fixtures/rlvr_code_reward.json");
+    let cand_path = root.join("fixtures/rlvr_code_reward_candidate.json");
+    let bin = find_graphula_bin();
+    let tmp_dir = std::env::temp_dir().join(format!("graphula_ml_b123_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp_dir);
+    fs::create_dir_all(&tmp_dir).unwrap();
+
+    // Blocker 1a: 1D and 2D uncertainty must handle Graphula's camelCase "outsideScope" status
+    let u1_oos = analyze_uncertainty(
+        &bin,
+        &rubric_path,
+        &UncertaintyInput::Box1D {
+            axis: "correctness_score".to_string(),
+            at: "78".to_string(),
+            radius: "6".to_string(),
+        },
+        "verdict",
+        &[],
+        &[("safety_status".to_string(), "ungraded".to_string())],
+        false,
+    )
+    .unwrap();
+    let u1m = u1_oos.as_obj().unwrap();
+    assert_eq!(
+        u1m.get("nominal_outcome").unwrap().as_str().unwrap(),
+        "<outside_scope>"
+    );
+    assert_eq!(
+        u1m.get("flip_probability_exact").unwrap().as_str().unwrap(),
+        "0"
+    );
+    assert_eq!(u1m.get("robustness").unwrap().as_str().unwrap(), "CERTAIN");
+
+    let u2_oos = analyze_uncertainty(
+        &bin,
+        &rubric_path,
+        &UncertaintyInput::Box2D {
+            axis_x: "correctness_score".to_string(),
+            at_x: "76".to_string(),
+            radius_x: "8".to_string(),
+            axis_y: "style_score".to_string(),
+            at_y: "70".to_string(),
+            radius_y: "10".to_string(),
+        },
+        "verdict",
+        &[],
+        &[("safety_status".to_string(), "ungraded".to_string())],
+        false,
+    )
+    .unwrap();
+    let u2m = u2_oos.as_obj().unwrap();
+    assert_eq!(
+        u2m.get("nominal_outcome").unwrap().as_str().unwrap(),
+        "<outside_scope>"
+    );
+    assert_eq!(
+        u2m.get("flip_probability_exact").unwrap().as_str().unwrap(),
+        "0"
+    );
+    assert_eq!(u2m.get("robustness").unwrap().as_str().unwrap(), "CERTAIN");
+
+    // Blocker 1b: trial-gate safety invariant expecting <outside_scope> must pass
+    let tg_oos = run_trial_gate(
+        &bin,
+        &rubric_path,
+        &cand_path,
+        &TrialGateOptions {
+            output_node: "verdict".to_string(),
+            safety_invariants: vec![SafetyInvariant::parse(
+                "safety_status=ungraded=><outside_scope>",
+            )
+            .unwrap()],
+            ..TrialGateOptions::default()
+        },
+    )
+    .unwrap();
+    let pt = tg_oos
+        .as_obj()
+        .unwrap()
+        .get("pre_trial")
+        .unwrap()
+        .as_obj()
+        .unwrap();
+    assert!(pt.get("safety_passed").unwrap().as_bool().unwrap());
+
+    // 1D box clamping check (at=98, radius=10 -> clamped to [88, 100])
+    let u1_clamp = analyze_uncertainty(
+        &bin,
+        &rubric_path,
+        &UncertaintyInput::Box1D {
+            axis: "correctness_score".to_string(),
+            at: "98".to_string(),
+            radius: "10".to_string(),
+        },
+        "verdict",
+        &[],
+        &[],
+        false,
+    )
+    .unwrap();
+    assert!(u1_clamp
+        .as_obj()
+        .unwrap()
+        .get("box_clamped")
+        .unwrap()
+        .as_bool()
+        .unwrap());
+
+    // Blocker 2a: 2D uncertainty on continuously varying numeric node `reward_score` MUST fail closed
+    assert!(analyze_uncertainty(
+        &bin,
+        &rubric_path,
+        &UncertaintyInput::Box2D {
+            axis_x: "correctness_score".to_string(),
+            at_x: "76".to_string(),
+            radius_x: "8".to_string(),
+            axis_y: "style_score".to_string(),
+            at_y: "70".to_string(),
+            radius_y: "10".to_string(),
+        },
+        "reward_score",
+        &[],
+        &[],
+        false,
+    )
+    .is_err());
+
+    // Blocker 2b: 2D uncertainty on constant-leaf numeric regression tree MUST succeed with exact leaf probabilities
+    let num_tree = tmp_dir.join("num_tree.json");
+    fs::write(
+        &num_tree,
+        r#"{
+            "schema": "graphula.ml.tree/v1",
+            "id": "const-num-tree",
+            "output_type": "num",
+            "features": [
+                {"name": "x", "min": "0", "max": "100", "default": "50"},
+                {"name": "y", "min": "0", "max": "100", "default": "50"}
+            ],
+            "root": {
+                "feature": "x", "cmp": "<=", "threshold": "50",
+                "left": {"id": "l1", "leaf": "10"},
+                "right": {
+                    "feature": "y", "cmp": "<=", "threshold": "50",
+                    "left": {"id": "l2", "leaf": "20"},
+                    "right": {"id": "l3", "leaf": "30"}
+                }
+            }
+        }"#,
+    )
+    .unwrap();
+    let u2_num = analyze_uncertainty(
+        &bin,
+        &num_tree,
+        &UncertaintyInput::Box2D {
+            axis_x: "x".to_string(),
+            at_x: "50".to_string(),
+            radius_x: "10".to_string(),
+            axis_y: "y".to_string(),
+            at_y: "50".to_string(),
+            radius_y: "10".to_string(),
+        },
+        "prediction",
+        &[],
+        &[],
+        false,
+    )
+    .unwrap();
+    let u2nm = u2_num.as_obj().unwrap();
+    assert_eq!(u2nm.get("nominal_outcome").unwrap().as_str().unwrap(), "10");
+    assert_eq!(
+        u2nm.get("flip_probability_exact")
+            .unwrap()
+            .as_str()
+            .unwrap(),
+        "1/2"
+    );
+
+    // Blocker 3: raw graphula/v1 with an unbounded bypass param MUST fail Stage A1 safety check
+    let unbounded_cand = tmp_dir.join("unbounded_bypass.json");
+    fs::write(
+        &unbounded_cand,
+        r#"{
+            "schema": "graphula/v1",
+            "id": "unbounded-bypass",
+            "title": "Unbounded Bypass Candidate",
+            "description": "Raw graph with unbounded parameter bypassing safety override",
+            "domain": "test",
+            "params": [
+                {"name": "score", "unit": "points", "min": "0", "max": "100", "default": "50"},
+                {"name": "bypass", "unit": "points", "default": "0"}
+            ],
+            "circumstances": [
+                {"name": "safety_status", "values": ["clean", "policy_violation"], "default": "clean"}
+            ],
+            "nodes": [{
+                "id": "verdict",
+                "description": "Bypassable verdict",
+                "citations": ["test#1"],
+                "expr": {
+                    "op": "when",
+                    "label": "bypass_cut",
+                    "cond": {"op": "cmp", "cmp": ">=", "lhs": {"op": "param", "name": "bypass"}, "rhs": {"op": "const", "value": "1"}},
+                    "then": {"op": "sym", "value": "pass"},
+                    "else": {
+                        "op": "when",
+                        "label": "safety_cut",
+                        "cond": {"op": "circumstance_eq", "name": "safety_status", "value": "policy_violation"},
+                        "then": {"op": "sym", "value": "fail"},
+                        "else": {"op": "sym", "value": "pass"}
+                    }
+                }
+            }]
+        }"#,
+    )
+    .unwrap();
+    let tg_unb = run_trial_gate(
+        &bin,
+        &unbounded_cand,
+        &unbounded_cand,
+        &TrialGateOptions {
+            output_node: "verdict".to_string(),
+            safety_invariants: vec![
+                SafetyInvariant::parse("safety_status=policy_violation=>fail").unwrap(),
+            ],
+            ..TrialGateOptions::default()
+        },
+    )
+    .unwrap();
+    let tg_unb_m = tg_unb.as_obj().unwrap();
+    assert_eq!(tg_unb_m.get("verdict").unwrap().as_str().unwrap(), "REJECT");
+    let pt_unb = tg_unb_m.get("pre_trial").unwrap().as_obj().unwrap();
+    assert!(!pt_unb.get("safety_passed").unwrap().as_bool().unwrap());
+    let inv0 = pt_unb.get("safety_invariants").unwrap().as_arr().unwrap()[0]
+        .as_obj()
+        .unwrap();
+    assert_eq!(
+        inv0.get("skipped_unbounded_axes")
+            .unwrap()
+            .as_i128()
+            .unwrap(),
+        1
+    );
+    assert!(!inv0.get("all_axes_pruned").unwrap().as_bool().unwrap());
+
+    // Extra trial-gate paths: max_blast_radius breach, incumbent-better REJECT
+    let tg_blast = run_trial_gate(
+        &bin,
+        &rubric_path,
+        &cand_path,
+        &TrialGateOptions {
+            output_node: "verdict".to_string(),
+            transition_axis: Some("correctness_score".to_string()),
+            max_blast_radius: Some("0".to_string()),
+            ..TrialGateOptions::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        tg_blast
+            .as_obj()
+            .unwrap()
+            .get("verdict")
+            .unwrap()
+            .as_str()
+            .unwrap(),
+        "REJECT"
+    );
+
+    let worse_trials = tmp_dir.join("worse_trials.jsonl");
+    fs::write(
+        &worse_trials,
+        concat!(
+            "{\"id\":\"w1\",\"incumbent_outcome\":\"20\",\"candidate_outcome\":\"5\"}\n",
+            "{\"id\":\"w2\",\"incumbent_outcome\":\"18\",\"candidate_outcome\":\"3\"}\n",
+            "{\"id\":\"w3\",\"incumbent_outcome\":\"15\",\"candidate_outcome\":\"2\"}\n",
+            "{\"id\":\"w4\",\"incumbent_outcome\":\"22\",\"candidate_outcome\":\"4\"}\n",
+            "{\"id\":\"w5\",\"incumbent_outcome\":\"12\",\"candidate_outcome\":\"1\"}\n",
+            "{\"id\":\"w6\",\"incumbent_outcome\":\"19\",\"candidate_outcome\":\"6\"}\n"
+        ),
+    )
+    .unwrap();
+    let tg_worse = run_trial_gate(
+        &bin,
+        &rubric_path,
+        &cand_path,
+        &TrialGateOptions {
+            output_node: "verdict".to_string(),
+            trials_path: Some(worse_trials),
+            min_discordant: 5,
+            alpha: "1/20".to_string(),
+            ..TrialGateOptions::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        tg_worse
+            .as_obj()
+            .unwrap()
+            .get("verdict")
+            .unwrap()
+            .as_str()
+            .unwrap(),
+        "REJECT"
+    );
+
+    let _ = fs::remove_dir_all(&tmp_dir);
+}
