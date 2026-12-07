@@ -55,7 +55,7 @@ On the compiled decision tree (`anomaly_score` axis):
   --step 1
 ```
 
-## 5. Calibrate a Weight Continuously (Zero Grid Sampling)
+## 5. Calibrate Continuously with Stability Margin & Cross-Fold Consensus
 
 ```sh
 ./target/release/graphula-ml calibrate fixtures/rlvr_code_reward.json \
@@ -63,10 +63,43 @@ On the compiled decision tree (`anomaly_score` axis):
   --param weight_correctness \
   --output verdict \
   --positive pass \
-  --objective f1
+  --objective f1 \
+  --min-margin 1/50 \
+  --folds 2 \
+  --held-out fixtures/rlvr_scores_labeled.jsonl
 ```
 
-## 6. Run the Full Local Gate
+## 6. Propagate Input Uncertainty (1D Histogram & 2D Noise Box)
+
+```sh
+./target/release/graphula-ml uncertainty fixtures/rlvr_code_reward.json \
+  --output verdict \
+  --dist fixtures/rlvr_correctness_dist.json
+
+./target/release/graphula-ml uncertainty fixtures/rlvr_code_reward.json \
+  --output verdict \
+  --axis-x correctness_score --at-x 76 --radius-x 8 \
+  --axis-y style_score --at-y 70 --radius-y 10
+```
+
+## 7. Run the Pre-Trial Safety & Paired Live-Trial Promotion Gate
+
+```sh
+./target/release/graphula-ml trial-gate \
+  fixtures/rlvr_code_reward.json \
+  fixtures/rlvr_code_reward_candidate.json \
+  --output verdict \
+  --safety-invariant "safety_status=policy_violation=>fail" \
+  --axis correctness_score \
+  --replay fixtures/rlvr_scores_labeled.jsonl \
+  --max-blast-radius 1/4 \
+  --trials fixtures/rlvr_paired_trials.jsonl \
+  --max-capital 5000 \
+  --min-discordant 5 \
+  --alpha 1/20
+```
+
+## 8. Run the Full Local Gate
 
 ```sh
 sh hack/ci.sh
