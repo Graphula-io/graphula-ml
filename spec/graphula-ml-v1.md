@@ -111,12 +111,21 @@ Top-level JSON envelope:
   "schema": "graphula.ml.calibrate/v1",
   "graph_id": "rlvr-code-reward",
   "source_schema": "graphula.ml.rubric/v1",
+  "stability": {
+    "has_feasible_interval": true,
+    "margin_exact": "3/70",
+    "margin_decimal": "0.042857",
+    "consensus_non_empty": true,
+    "held_out_f1": "1",
+    "verdict": "moderate_plateau"
+  },
   "tune": {
     "axis": "weight_correctness",
     "objective": "f1",
     "best": {
       "interval": "[60, 480/7)",
       "witness": "450/7",
+      "margin": "3/70",
       "f1": "1",
       "precision": "1",
       "recall": "1",
@@ -128,4 +137,61 @@ Top-level JSON envelope:
 }
 ```
 
-When `graphula tune` finds no feasible interval (for example, all rows are `unresolved` or `outside_scope`, exiting with code `2`), `calibrate` succeeds and preserves `"best": null` inside `tune`. Undefined rate metrics (zero denominator) appear as `null` in JSON.
+Supports optional M8 stability flags (`--min-margin`, `--held-out`, `--folds`, `--max-fpr`, `--min-precision`, `--min-recall`, `--strict-missing`). `stability.verdict` classifies the optimal region as `"infeasible"`, `"unstable_no_fold_consensus"`, `"fragile_spike"` (`margin < 1/50`), `"moderate_plateau"` (`1/50 <= margin < 1/20`), or `"stable_plateau"` (`margin >= 1/20`).
+
+When `graphula tune` finds no feasible interval (for example, all rows are `unresolved` or `outside_scope` under constraints, exiting with code `2`), `calibrate` succeeds and preserves `"best": null` inside `tune`. Undefined rate metrics (zero denominator) appear as `null` in JSON.
+
+---
+
+## 5. Exact Uncertainty Propagation
+
+### Input Schema: `graphula.ml.dist/v1`
+
+Represents a 1D piecewise-constant rational confidence distribution over one declared bounded parameter:
+
+```json
+{
+  "schema": "graphula.ml.dist/v1",
+  "axis": "correctness_score",
+  "buckets": [
+    { "lo": "65", "hi": "72", "weight": "1/5" },
+    { "lo": "72", "hi": "82", "weight": "3/5" },
+    { "lo": "82", "hi": "88", "weight": "1/5" }
+  ]
+}
+```
+
+Invariants (fail-closed): non-empty `buckets` (max `1024`), exact scalar strings/integers (zero raw floats), `lo < hi` inside declared parameter bounds, `weight > 0`, and non-overlapping buckets.
+
+### Output Schema: `graphula.ml.uncertainty/v1` (`uncertainty --json`)
+
+Produced by 1D uniform noise boxes (`--axis`, `--at`, `--radius`), 1D histograms (`--dist`), or 2D uniform noise boxes (`--axis-x/--at-x/--radius-x --axis-y/--at-y/--radius-y`) over `graphula atlas` / `atlas2d`:
+
+- `mode`: `"1d_box"`, `"1d_histogram"`, or `"2d_box"`.
+- `nominal_outcome`: exact `graphula eval` outcome at the nominal point (or weighted mean for histograms), preserving `"<unresolved>"` and `"<outside_scope>"`.
+- `verdict_probabilities`: exact reduced rational probabilities (`probability_exact`, `probability_decimal`, `regime_count`) summing to exactly `1` (verified fail-closed).
+- `flip_probability_exact` / `flip_probability_decimal`: exact rational `1 - P(nominal_outcome)`.
+- `reachable_outcomes`: sorted list of every outcome reachable inside the uncertainty domain (including zero-measure boundary regimes).
+- `robustness`: `"CERTAIN"` (`flip == 0` and single reachable outcome), `"ROBUST"` (`flip <= 1/20`), `"UNCERTAIN"` (`1/20 < flip <= 1/4`), or `"FRAGILE"` (`flip > 1/4`).
+
+---
+
+## 6. Pre-Trial Safety & Paired Live-Trial Gate
+
+### Paired Trial JSONL Input (`--trials <paired.jsonl>`)
+
+Each line represents one paired live trial where incumbent and candidate ran side-by-side under bounded risk:
+
+```json
+{"id":"trial-01","incumbent_win":false,"candidate_win":true,"incumbent_outcome":"-12.5","candidate_outcome":"18.25","capital_used":"1500"}
+```
+
+- Exact scalar rule applies to `incumbent_outcome`, `candidate_outcome`, and `capital_used` (raw IEEE-754 floats rejected fail-closed).
+- Discordant wins use explicit `(incumbent_win, candidate_win)` booleans if present, otherwise exact `candidate_outcome > incumbent_outcome` comparison.
+- When `--max-capital <q>` is set, every row must supply non-negative `capital_used`; any row exceeding `q` is recorded in `capital_cap_breaches` and forces verdict `"REJECT"`.
+
+### Output Schema: `graphula.ml.trial_gate/v1` (`trial-gate --json`)
+
+- `verdict`: `"PROMOTE"`, `"HOLD"`, or `"REJECT"`.
+- `pre_trial`: safety invariant proofs (`safety_passed`, per-invariant actual verdict + zero-influence axis pruning across all declared axes), cliff delta (`new_discontinuous_cliffs`), and exact blast radius (`transition` and/or `replay` drift fractions checked against `--max-blast-radius`).
+- `live_trials`: discordant head-to-head counts (`candidate_wins_discordant`, `incumbent_wins_discordant`, `ties`), exact arbitrary-precision one-sided binomial sign-test p-values (`exact_p_value_candidate_better`, `exact_p_value_incumbent_better`, max `4096` discordant pairs), exact `net_outcome_delta_exact`, `max_capital_observed`, and `capital_cap_breaches`.
