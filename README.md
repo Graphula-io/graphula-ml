@@ -1,18 +1,18 @@
 <!-- markframe:start -->
 <p align="center">
-  <picture><source media="(prefers-color-scheme: light)" srcset="./assets/hero-light.svg"/><img src="./assets/hero.svg" width="100%" alt="Exact auditing &amp; calibration for ML rubrics and trees."/></picture>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="./assets/hero.svg"/><source media="(prefers-color-scheme: light)" srcset="./assets/hero-light.svg"/><img src="./assets/hero.svg" width="100%" alt="Exact auditing &amp; calibration for ML rubrics and trees."/></picture>
 </p>
 
 <p align="center">
-  <a href="#architecture"><picture><source media="(prefers-color-scheme: light)" srcset="./assets/nav-architecture-light.svg"/><img src="./assets/nav-architecture.svg" alt="Architecture"/></picture></a>&nbsp;
-  <a href="#60-second-tour"><picture><source media="(prefers-color-scheme: light)" srcset="./assets/nav-60-second-tour-light.svg"/><img src="./assets/nav-60-second-tour.svg" alt="60-Second Tour"/></picture></a>&nbsp;
-  <a href="#sdks"><picture><source media="(prefers-color-scheme: light)" srcset="./assets/nav-sdks-light.svg"/><img src="./assets/nav-sdks.svg" alt="SDKs"/></picture></a>&nbsp;
-  <a href="#roadmap"><picture><source media="(prefers-color-scheme: light)" srcset="./assets/nav-roadmap-light.svg"/><img src="./assets/nav-roadmap.svg" alt="Roadmap"/></picture></a>&nbsp;
-  <a href="docs/DESIGN.md"><picture><source media="(prefers-color-scheme: light)" srcset="./assets/nav-design-doc-light.svg"/><img src="./assets/nav-design-doc.svg" alt="Design Doc"/></picture></a>
+  <a href="#architecture"><picture><source media="(prefers-color-scheme: dark)" srcset="./assets/nav-architecture.svg"/><source media="(prefers-color-scheme: light)" srcset="./assets/nav-architecture-light.svg"/><img src="./assets/nav-architecture.svg" alt="Architecture"/></picture></a>&nbsp;
+  <a href="#60-second-tour"><picture><source media="(prefers-color-scheme: dark)" srcset="./assets/nav-60-second-tour.svg"/><source media="(prefers-color-scheme: light)" srcset="./assets/nav-60-second-tour-light.svg"/><img src="./assets/nav-60-second-tour.svg" alt="60-Second Tour"/></picture></a>&nbsp;
+  <a href="#sdks"><picture><source media="(prefers-color-scheme: dark)" srcset="./assets/nav-sdks.svg"/><source media="(prefers-color-scheme: light)" srcset="./assets/nav-sdks-light.svg"/><img src="./assets/nav-sdks.svg" alt="SDKs"/></picture></a>&nbsp;
+  <a href="#roadmap"><picture><source media="(prefers-color-scheme: dark)" srcset="./assets/nav-roadmap.svg"/><source media="(prefers-color-scheme: light)" srcset="./assets/nav-roadmap-light.svg"/><img src="./assets/nav-roadmap.svg" alt="Roadmap"/></picture></a>&nbsp;
+  <a href="docs/DESIGN.md"><picture><source media="(prefers-color-scheme: dark)" srcset="./assets/nav-design-doc.svg"/><source media="(prefers-color-scheme: light)" srcset="./assets/nav-design-doc-light.svg"/><img src="./assets/nav-design-doc.svg" alt="Design Doc"/></picture></a>
 </p>
 
 <p align="center">
-  <picture><source media="(prefers-color-scheme: light)" srcset="./assets/stats-light.svg"/><img src="./assets/stats.svg" width="100%" alt="VERIFIED ON SYNTHETIC RLVR &amp; TREE FIXTURES · sh hack/ci.sh -- RUNTIME DEPS: 0, RLVR AUDIT: 2 + 8, EXACT CALIBRATE: [60, 480/7), SAFETY PRUNE: 7 / 7"/></picture>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="./assets/stats.svg"/><source media="(prefers-color-scheme: light)" srcset="./assets/stats-light.svg"/><img src="./assets/stats.svg" width="100%" alt="VERIFIED ON SYNTHETIC RLVR, UNCERTAINTY &amp; TRIAL FIXTURES · sh hack/ci.sh -- RUNTIME DEPS: 0, EXACT CALIBRATE: [60, 480/7), 2D FLIP PROB: 331/768, TRIAL GATE: PROMOTE"/></picture>
 </p>
 
 ---
@@ -25,12 +25,14 @@ Instead of tuning post-model weights on a coarse grid or silently coercing missi
 - **Where every discontinuous reward cliff and label flip sits** across all declared bounded signals and tunables (`audit-reward`).
 - **Whether hard safety overrides genuinely neutralize numeric signals** (proving zero-influence axis pruning mathematically).
 - **The exact minimal-perturbation counterfactual boundary** for every failing or borderline evaluation record, plus integer/grid-snapped actionable hard negatives (`mine-boundary`).
-- **The exact continuous rational interval maximizing F1, precision, recall, accuracy, or cost**, without grid search and with explicit `unresolved` and `outsideScope` accounting (`calibrate`).
+- **The exact continuous rational interval maximizing F1, precision, recall, accuracy, or cost**, rejecting fragile single-point spikes via `--min-margin`, `--folds` consensus, and `--held-out` validation (`calibrate`).
+- **Exact verdict and flip probabilities under noisy inputs or confidence distributions** over 1D histograms and 2D noise boxes, with zero Monte Carlo sampling (`uncertainty`).
+- **Pre-trial safety proofs and exact paired live-trial promotion verdicts** (`PROMOTE` / `HOLD` / `REJECT`) combining zero-bypass override proofs, blast-radius diffs, hard capital-cap enforcement, and exact binomial sign-test combinatorics (`trial-gate`).
 
 <!-- markframe:block:prerelease-notice:start -->
 <p align="center">
   <a href="docs/user/limitations.md">
-    <picture><source media="(prefers-color-scheme: light)" srcset="./assets/callout-prerelease-notice-light.svg"/><img src="./assets/callout-prerelease-notice.svg" width="100%" alt="WARNING: Pre-release v0.1.0-alpha.0: M0 and M1 verified locally; M2 planned"/></picture>
+    <picture><source media="(prefers-color-scheme: dark)" srcset="./assets/callout-prerelease-notice.svg"/><source media="(prefers-color-scheme: light)" srcset="./assets/callout-prerelease-notice-light.svg"/><img src="./assets/callout-prerelease-notice.svg" width="100%" alt="WARNING: Pre-release v0.1.0-alpha.0: M0 and M1 verified locally; M2 planned"/></picture>
   </a>
 </p>
 <!-- markframe:block:prerelease-notice:end -->
@@ -39,7 +41,7 @@ Instead of tuning post-model weights on a coarse grid or silently coercing missi
 
 <!-- markframe:block:pipeline-flow:start -->
 <p align="center">
-  <picture><source media="(prefers-color-scheme: light)" srcset="./assets/diagram-pipeline-flow-light.svg"/><img src="./assets/diagram-pipeline-flow.svg" width="100%" alt="graphula-ml · exact ML/RLVR pipeline -- ML SPECS → GRAPHULA-ML → GRAPHULA CLI → ARTIFACTS"/></picture>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="./assets/diagram-pipeline-flow.svg"/><source media="(prefers-color-scheme: light)" srcset="./assets/diagram-pipeline-flow-light.svg"/><img src="./assets/diagram-pipeline-flow.svg" width="100%" alt="graphula-ml · exact ML/RLVR pipeline -- ML SPECS → GRAPHULA-ML → GRAPHULA CLI → ARTIFACTS"/></picture>
 </p>
 <!-- markframe:block:pipeline-flow:end -->
 
@@ -55,7 +57,7 @@ See [spec/graphula-ml-v1.md](spec/graphula-ml-v1.md) for wire schemas and [docs/
 
 <!-- markframe:block:tour-terminal:start -->
 <p align="center">
-  <picture><source media="(prefers-color-scheme: light)" srcset="./assets/code-tour-terminal-light.svg"/><img src="./assets/code-tour-terminal.svg" width="100%" alt="SESSION 1: EXACT CLIFF AUDIT, RATIONAL BOUNDARY MINING &amp; CONTINUOUS CALIBRATION"/></picture>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="./assets/code-tour-terminal.svg"/><source media="(prefers-color-scheme: light)" srcset="./assets/code-tour-terminal-light.svg"/><img src="./assets/code-tour-terminal.svg" width="100%" alt="SESSION 1: EXACT CLIFF AUDIT, RATIONAL BOUNDARY MINING &amp; CONTINUOUS CALIBRATION"/></picture>
 </p>
 <!-- markframe:block:tour-terminal:end -->
 
@@ -145,7 +147,7 @@ And on a compiled axis-aligned decision tree (`fixtures/risk_decision_tree.json`
 </details>
 
 <details>
-<summary><strong>3. Calibrate a tunable signal weight continuously without grid search</strong></summary>
+<summary><strong>3. Calibrate continuously with M8 stability margin, 2-fold consensus &amp; held-out check</strong></summary>
 
 ```sh
 ./target/release/graphula-ml calibrate fixtures/rlvr_code_reward.json \
@@ -153,19 +155,84 @@ And on a compiled axis-aligned decision tree (`fixtures/risk_decision_tree.json`
   --param weight_correctness \
   --output verdict \
   --positive pass \
-  --objective f1
+  --objective f1 \
+  --min-margin 1/50 \
+  --folds 2 \
+  --held-out fixtures/rlvr_scores_labeled.jsonl
 ```
 
 ```text
 Graphula-ML Exact Calibration — rlvr-code-reward (param=weight_correctness, objective=f1)
   optimal interval: [60, 480/7)  witness: 450/7
   metrics: F1=1  Precision=1  Recall=1  FPR=0  (unresolved=1, outsideScope=1)
+  stability: moderate_plateau  margin=3/70  held_out_f1=1
 ```
 
 </details>
 
 <details>
-<summary><strong>4. Compile a decision tree or rubric to canonical <code>graphula/v1</code></strong></summary>
+<summary><strong>4. Propagate noisy inputs &amp; confidence histograms without Monte Carlo sampling</strong></summary>
+
+```sh
+./target/release/graphula-ml uncertainty fixtures/rlvr_code_reward.json \
+  --output verdict \
+  --dist fixtures/rlvr_correctness_dist.json
+```
+
+```text
+Graphula-ML Exact Uncertainty — rlvr-code-reward (mode=1d_histogram, nominal=pass, robustness=FRAGILE)
+  flip_probability: 19/50 (0.38)
+  P(pass) = 31/50 (0.62)
+  P(review) = 19/50 (0.38)
+```
+
+Exact 2D noise box over two simultaneous noisy signals (`graphula atlas2d` polygon area integration):
+
+```sh
+./target/release/graphula-ml uncertainty fixtures/rlvr_code_reward.json \
+  --output verdict \
+  --axis-x correctness_score --at-x 76 --radius-x 8 \
+  --axis-y style_score --at-y 70 --radius-y 10
+```
+
+```text
+Graphula-ML Exact Uncertainty — rlvr-code-reward (mode=2d_box, nominal=pass, robustness=FRAGILE)
+  flip_probability: 331/768 (0.43099)
+  P(pass) = 437/768 (0.56901)
+  P(review) = 331/768 (0.43099)
+```
+
+</details>
+
+<details>
+<summary><strong>5. Gate a candidate rule with pre-trial safety proofs &amp; paired live-trial combinatorics</strong></summary>
+
+```sh
+./target/release/graphula-ml trial-gate \
+  fixtures/rlvr_code_reward.json \
+  fixtures/rlvr_code_reward_candidate.json \
+  --output verdict \
+  --safety-invariant "safety_status=policy_violation=>fail" \
+  --axis correctness_score \
+  --replay fixtures/rlvr_scores_labeled.jsonl \
+  --max-blast-radius 1/4 \
+  --trials fixtures/rlvr_paired_trials.jsonl \
+  --max-capital 5000 \
+  --min-discordant 5 \
+  --alpha 1/20
+```
+
+```text
+Graphula-ML Trial Gate — rlvr-code-reward -> rlvr-code-reward-v2  VERDICT: PROMOTE
+  pre_trial: safety_passed=true  blast_radius_ok=true  new_cliffs=0
+  live_trials: cand_wins=10  inc_wins=1  exact_p=3/512 (0.005859)  net_delta=319/2
+  reason: live paired evidence statistically significant (10/11 discordant wins, exact p=3/512 <= alpha 1/20)
+```
+
+</details>
+
+<details>
+<summary><strong>6. Compile a decision tree or rubric to canonical <code>graphula/v1</code></strong></summary>
 
 ```sh
 ./target/release/graphula-ml compile-tree fixtures/risk_decision_tree.json --out /tmp/risk_tree.json
@@ -220,7 +287,7 @@ spec = export_sklearn_tree(
 
 <!-- markframe:block:milestones-table:start -->
 <p align="center">
-  <picture><source media="(prefers-color-scheme: light)" srcset="./assets/table-milestones-table-light.svg"/><img src="./assets/table-milestones-table.svg" width="100%" alt="TABLE 1: MILESTONE STATUS MIRRORED BY HACK/ACCEPTANCE/PHASES.JSON"/></picture>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="./assets/table-milestones-table.svg"/><source media="(prefers-color-scheme: light)" srcset="./assets/table-milestones-table-light.svg"/><img src="./assets/table-milestones-table.svg" width="100%" alt="TABLE 1: MILESTONE STATUS MIRRORED BY HACK/ACCEPTANCE/PHASES.JSON"/></picture>
 </p>
 <!-- markframe:block:milestones-table:end -->
 
