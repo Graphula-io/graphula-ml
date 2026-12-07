@@ -5,7 +5,7 @@ This table is mirrored by `hack/acceptance/phases.json` and enforced bidirection
 | Phase | Title | Status | Acceptance Gate | Summary |
 |---|---|---|---|---|
 | `M0` | Exact Compilers & Scalar Gate | `done` | `hack/acceptance/m0.sh` | Zero-dep Rust JSON/scalar parser rejecting raw floats + `compile-tree` and `compile-rubric` validated by `graphula validate` |
-| `M1` | Reward Audit, Boundary Mining, Calibration & SDKs | `done` | `hack/acceptance/m1.sh` | Live `audit-reward`, `mine-boundary`, `calibrate` CLI commands + `CGO_ENABLED=0` Go SDK + stdlib Python wrapper (`export_sklearn_tree`) |
+| `M1` | Reward Audit, Boundary Mining, Calibration & SDKs | `done` | `hack/acceptance/m1.sh` | Live `audit-reward`, `mine-boundary`, `calibrate` (M8 margin/folds), `uncertainty` (1D/2D), `trial-gate` + Go SDK + Python wrapper |
 | `M2` | Multi-Tree Ensemble Compiler | `planned` | `hack/acceptance/m2.sh` | Additive GBDT/XGBoost/LightGBM ensemble schema (`graphula.ml.ensemble/v1`) and pairwise interaction audit (honest unmet skeleton) |
 
 ## Verification Record

@@ -27,7 +27,7 @@ Instead of tuning post-model weights on a coarse grid or silently coercing missi
 - **The exact minimal-perturbation counterfactual boundary** for every failing or borderline evaluation record, plus integer/grid-snapped actionable hard negatives (`mine-boundary`).
 - **The exact continuous rational interval maximizing F1, precision, recall, accuracy, or cost**, rejecting fragile single-point spikes via `--min-margin`, `--folds` consensus, and `--held-out` validation (`calibrate`).
 - **Exact verdict and flip probabilities under noisy inputs or confidence distributions** over 1D histograms and 2D noise boxes, with zero Monte Carlo sampling (`uncertainty`).
-- **Pre-trial safety proofs and exact paired live-trial promotion verdicts** (`PROMOTE` / `HOLD` / `REJECT`) combining zero-bypass override proofs, blast-radius diffs, hard capital-cap enforcement, and exact binomial sign-test combinatorics (`trial-gate`).
+- **Pre-trial safety checks and exact paired live-trial promotion verdicts** (`PROMOTE` / `HOLD` / `REJECT`) combining 1D per-axis safety-override invariance checks (rejecting unbounded parameters), blast-radius diffs, hard capital-cap enforcement, and exact binomial sign-test combinatorics (`trial-gate`).
 
 <!-- markframe:block:prerelease-notice:start -->
 <p align="center">
@@ -57,7 +57,7 @@ See [spec/graphula-ml-v1.md](spec/graphula-ml-v1.md) for wire schemas and [docs/
 
 <!-- markframe:block:tour-terminal:start -->
 <p align="center">
-  <picture><source media="(prefers-color-scheme: dark)" srcset="./assets/code-tour-terminal.svg"/><source media="(prefers-color-scheme: light)" srcset="./assets/code-tour-terminal-light.svg"/><img src="./assets/code-tour-terminal.svg" width="100%" alt="SESSION 1: EXACT CLIFF AUDIT, RATIONAL BOUNDARY MINING &amp; CONTINUOUS CALIBRATION"/></picture>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="./assets/code-tour-terminal.svg"/><source media="(prefers-color-scheme: light)" srcset="./assets/code-tour-terminal-light.svg"/><img src="./assets/code-tour-terminal.svg" width="100%" alt="SESSION 1: CLIFF AUDIT, M8 CALIBRATION, 2D UNCERTAINTY &amp; PAIRED TRIAL GATE"/></picture>
 </p>
 <!-- markframe:block:tour-terminal:end -->
 
@@ -293,7 +293,7 @@ spec = export_sklearn_tree(
 
 ### Quick Start & Local Gate
 
-Requires Rust, Go 1.21+, Python 3.10+, and a compiled [Graphula](https://github.com/Graphula-io/graphula) CLI (`v0.1.0+` via `GRAPHULA_BIN`, sibling `../graphula/target/release/graphula`, or `PATH`):
+Requires Rust, Go 1.21+, Python 3.10+, and a compiled [Graphula](https://github.com/Graphula-io/graphula) CLI (`v0.1.0+` for core commands; Graphula M8 / `v0.2.0+` for `--min-margin`/`--folds`/`--held-out` exercised by `sh hack/ci.sh`, via `GRAPHULA_BIN`, sibling `../graphula/target/release/graphula`, or `PATH`):
 
 ```sh
 sh hack/ci.sh
