@@ -142,21 +142,21 @@ fn find_declared_bounds(
 }
 
 /// Extracts a canonical outcome label from a `graphula` output node JSON payload.
-/// Preserves `<unresolved>` and `<outside_scope>` explicitly.
+/// Preserves `<unresolved>` and `<outside_scope>` explicitly (matching Graphula's camelCase `"outsideScope"`).
+/// For `atlas` / `atlas2d` regime outputs, inspects `formula` FIRST so non-constant numeric
+/// formulas fail closed instead of misreporting a polygon's interior `at_witness` value.
 fn extract_outcome_label(val: &JsonValue, node_name: &str) -> Result<String, String> {
     let m = val
         .as_obj()
         .map_err(|_| format!("invalid output object for node '{}'", node_name))?;
-    // `atlas` / `atlas2d` nest under `formula` or `at_witness`/`at_lo`; `eval` puts `status` directly.
-    let inner = if m.contains_key("status") {
-        m
-    } else if let Some(aw) = m.get("at_witness").and_then(|v| v.as_obj().ok()) {
-        aw
+    // `eval` puts `status` at top level; `atlas` / `atlas2d` provide `formula` describing the whole regime.
+    let (inner, is_regime_formula) = if m.contains_key("status") {
+        (m, false)
     } else if let Some(fm) = m.get("formula").and_then(|v| v.as_obj().ok()) {
-        fm
+        (fm, true)
     } else {
         return Err(format!(
-            "output '{}' missing 'status'/'at_witness'/'formula'",
+            "output '{}' missing 'status' or 'formula'",
             node_name
         ));
     };
@@ -167,40 +167,38 @@ fn extract_outcome_label(val: &JsonValue, node_name: &str) -> Result<String, Str
         .ok_or_else(|| format!("output '{}' missing string 'status'", node_name))?;
     match status {
         "unresolved" => Ok("<unresolved>".to_string()),
-        "outside_scope" => Ok("<outside_scope>".to_string()),
+        "outsideScope" | "outside_scope" => Ok("<outside_scope>".to_string()),
         "determined" => {
             if let Some(sym) = inner.get("sym").and_then(|v| v.as_str().ok()) {
                 return Ok(sym.to_string());
             }
-            if let Some(num) = inner.get("value").and_then(|v| v.as_str().ok()) {
-                return Ok(num.to_string());
+            if !is_regime_formula {
+                if let Some(num) = inner.get("value").and_then(|v| v.as_str().ok()) {
+                    return Ok(num.to_string());
+                }
             }
-            // Check constant linear formula (`slope == "0"`) for piecewise-constant numeric outputs (e.g. regression trees)
+            // For regime formulas, accept numeric outputs ONLY when mathematically constant across the entire regime:
+            // 1D (`slope == "0"`) or 2D (`slope_x == "0" && slope_y == "0"`).
             if inner.get("type").and_then(|v| v.as_str().ok()) == Some("num") {
-                let slope = inner.get("slope").and_then(|v| v.as_str().ok());
-                let intercept = inner.get("intercept").and_then(|v| v.as_str().ok());
-                if slope == Some("0") {
-                    if let Some(c) = intercept {
+                let is_const_1d = inner.get("slope").and_then(|v| v.as_str().ok()) == Some("0");
+                let is_const_2d = inner.get("slope_x").and_then(|v| v.as_str().ok()) == Some("0")
+                    && inner.get("slope_y").and_then(|v| v.as_str().ok()) == Some("0");
+                if is_const_1d || is_const_2d {
+                    if let Some(c) = inner.get("intercept").and_then(|v| v.as_str().ok()) {
                         return Ok(c.to_string());
                     }
                 }
-                if let (Some(lo_v), Some(hi_v)) = (
-                    m.get("at_lo")
-                        .and_then(|v| v.as_obj().ok())
-                        .and_then(|o| o.get("value"))
-                        .and_then(|v| v.as_str().ok()),
-                    m.get("at_hi")
-                        .and_then(|v| v.as_obj().ok())
-                        .and_then(|o| o.get("value"))
-                        .and_then(|v| v.as_str().ok()),
-                ) {
-                    if lo_v == hi_v {
-                        return Ok(lo_v.to_string());
+                if let Some(val_s) = inner.get("value").and_then(|v| v.as_str().ok()) {
+                    if !inner.contains_key("slope")
+                        && !inner.contains_key("slope_x")
+                        && !inner.contains_key("slope_y")
+                    {
+                        return Ok(val_s.to_string());
                     }
                 }
             }
             Err(format!(
-                "output '{}' is not categorical or constant across regime; select a categorical verdict/prediction node",
+                "output '{}' varies continuously across a regime; uncertainty requires a categorical or piecewise-constant output node",
                 node_name
             ))
         }
