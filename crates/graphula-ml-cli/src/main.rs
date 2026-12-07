@@ -1,11 +1,12 @@
 use std::env;
 use std::fs;
 use std::io::{self, ErrorKind, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process;
 
 use graphula_ml_core::driver::{
-    audit_reward, calibrate_scores, mine_boundary, resolve_graphula_bin,
+    audit_reward, calibrate_scores_with_options, mine_boundary, resolve_graphula_bin,
+    CalibrateOptions,
 };
 use graphula_ml_core::json::{parse_json, JsonValue};
 use graphula_ml_core::rubric::{
@@ -14,12 +15,14 @@ use graphula_ml_core::rubric::{
 use graphula_ml_core::tree::{
     compile_tree_to_graphula_v1, parse_tree_spec, GRAPHULA_SCHEMA_V1, TREE_SCHEMA_V1,
 };
+use graphula_ml_core::trial_gate::{run_trial_gate, SafetyInvariant, TrialGateOptions};
+use graphula_ml_core::uncertainty::{analyze_uncertainty, UncertaintyInput};
 use graphula_ml_core::VERSION;
 
 fn usage() {
     let _ = writeln!(
         io::stderr(),
-        "graphula-ml {} — exact ML/LLM reward auditing, tree compilation, boundary mining & calibration via Graphula\n\
+        "graphula-ml {} — exact ML/LLM reward auditing, tree compilation, boundary mining, calibration, uncertainty & trial gating via Graphula\n\
          \n\
          Usage:\n\
            graphula-ml version\n\
@@ -27,7 +30,15 @@ fn usage() {
            graphula-ml compile-rubric <rubric.json> [--out <graph.json>]\n\
            graphula-ml audit-reward <rubric-or-graph.json> [--param k=v]... [--circumstance k=v]... [--output id]... [--graphula-bin path] [--json]\n\
            graphula-ml mine-boundary <rubric-or-tree-or-graph.json> --input <rows.jsonl> --axis <param> --output <node> --target <expr> [--step val] [--graphula-bin path] [--json]\n\
-           graphula-ml calibrate <rubric-or-graph.json> --input <labeled.jsonl> --param <axis> --output <node> --positive <label> [--objective f1|cost|recall|precision|accuracy] [--graphula-bin path] [--json]",
+           graphula-ml calibrate <rubric-or-graph.json> --input <labeled.jsonl> --param <axis> --output <node> --positive <label>\n\
+                                 [--objective f1|cost|recall|precision|accuracy] [--min-margin q] [--held-out file.jsonl]\n\
+                                 [--folds k] [--max-fpr q] [--min-precision q] [--min-recall q] [--strict-missing] [--graphula-bin path] [--json]\n\
+           graphula-ml uncertainty <rubric-or-tree-or-graph.json> --output <node>\n\
+                                   (--axis p --at v --radius r | --dist dist.json | --axis-x px --at-x vx --radius-x rx --axis-y py --at-y vy --radius-y ry)\n\
+                                   [--param k=v]... [--circumstance k=v]... [--strict-missing] [--graphula-bin path] [--json]\n\
+           graphula-ml trial-gate <incumbent.json> <candidate.json> --output <node>\n\
+                                  [--safety-invariant circ=val=>verdict]... [--axis param] [--replay rows.jsonl] [--max-blast-radius q]\n\
+                                  [--trials paired.jsonl] [--max-capital q] [--min-discordant N] [--alpha q] [--graphula-bin path] [--json]",
         VERSION
     );
 }
@@ -298,6 +309,7 @@ fn run(args: &[String]) -> Result<(), String> {
             let mut output_node: Option<String> = None;
             let mut positive: Option<String> = None;
             let mut objective = "f1".to_string();
+            let mut opts = CalibrateOptions::default();
             let mut bin_override: Option<String> = None;
             let mut as_json = false;
             let mut i = 2;
@@ -323,6 +335,44 @@ fn run(args: &[String]) -> Result<(), String> {
                         i += 1;
                         objective = args.get(i).ok_or("--objective requires metric")?.clone();
                     }
+                    "--min-margin" => {
+                        i += 1;
+                        opts.min_margin =
+                            Some(args.get(i).ok_or("--min-margin requires scalar")?.clone());
+                    }
+                    "--held-out" => {
+                        i += 1;
+                        opts.held_out = Some(PathBuf::from(
+                            args.get(i).ok_or("--held-out requires path")?,
+                        ));
+                    }
+                    "--folds" => {
+                        i += 1;
+                        let raw = args.get(i).ok_or("--folds requires integer >= 2")?;
+                        let k: usize = raw.parse().map_err(|_| {
+                            format!("invalid --folds '{}': expected integer >= 2", raw)
+                        })?;
+                        opts.folds = Some(k);
+                    }
+                    "--max-fpr" => {
+                        i += 1;
+                        opts.max_fpr =
+                            Some(args.get(i).ok_or("--max-fpr requires scalar")?.clone());
+                    }
+                    "--min-precision" => {
+                        i += 1;
+                        opts.min_precision = Some(
+                            args.get(i)
+                                .ok_or("--min-precision requires scalar")?
+                                .clone(),
+                        );
+                    }
+                    "--min-recall" => {
+                        i += 1;
+                        opts.min_recall =
+                            Some(args.get(i).ok_or("--min-recall requires scalar")?.clone());
+                    }
+                    "--strict-missing" => opts.strict_missing = true,
                     "--graphula-bin" => {
                         i += 1;
                         bin_override =
@@ -342,13 +392,267 @@ fn run(args: &[String]) -> Result<(), String> {
             let out_n = output_node.ok_or("calibrate requires --output <node>")?;
             let pos = positive.ok_or("calibrate requires --positive <label>")?;
             let bin = resolve_graphula_bin(bin_override.as_deref());
-            let rep =
-                calibrate_scores(&bin, input, Path::new(&rows), &pm, &out_n, &pos, &objective)?;
+            let rep = calibrate_scores_with_options(
+                &bin,
+                input,
+                Path::new(&rows),
+                &pm,
+                &out_n,
+                &pos,
+                &objective,
+                &opts,
+            )?;
             let mut stdout = io::stdout().lock();
             if as_json {
                 let _ = write_line(&mut stdout, &rep.to_json_string())?;
             } else {
                 print_calibrate_human(&mut stdout, &rep)?;
+            }
+            Ok(())
+        }
+        "uncertainty" => {
+            if args.len() < 2 || is_help_flag(&args[1]) {
+                if args.get(1).map(|s| is_help_flag(s)).unwrap_or(false) {
+                    usage();
+                    return Ok(());
+                }
+                return Err("uncertainty requires <rubric-or-tree-or-graph.json>".to_string());
+            }
+            let input = Path::new(&args[1]);
+            let mut output_node: Option<String> = None;
+            let mut axis: Option<String> = None;
+            let mut at: Option<String> = None;
+            let mut radius: Option<String> = None;
+            let mut dist: Option<PathBuf> = None;
+            let mut axis_x: Option<String> = None;
+            let mut at_x: Option<String> = None;
+            let mut radius_x: Option<String> = None;
+            let mut axis_y: Option<String> = None;
+            let mut at_y: Option<String> = None;
+            let mut radius_y: Option<String> = None;
+            let mut params = Vec::new();
+            let mut circumstances = Vec::new();
+            let mut strict_missing = false;
+            let mut bin_override: Option<String> = None;
+            let mut as_json = false;
+            let mut i = 2;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--output" => {
+                        i += 1;
+                        output_node = Some(args.get(i).ok_or("--output requires node")?.clone());
+                    }
+                    "--axis" => {
+                        i += 1;
+                        axis = Some(args.get(i).ok_or("--axis requires name")?.clone());
+                    }
+                    "--at" => {
+                        i += 1;
+                        at = Some(args.get(i).ok_or("--at requires scalar")?.clone());
+                    }
+                    "--radius" => {
+                        i += 1;
+                        radius = Some(args.get(i).ok_or("--radius requires scalar")?.clone());
+                    }
+                    "--dist" => {
+                        i += 1;
+                        dist = Some(PathBuf::from(args.get(i).ok_or("--dist requires path")?));
+                    }
+                    "--axis-x" => {
+                        i += 1;
+                        axis_x = Some(args.get(i).ok_or("--axis-x requires name")?.clone());
+                    }
+                    "--at-x" => {
+                        i += 1;
+                        at_x = Some(args.get(i).ok_or("--at-x requires scalar")?.clone());
+                    }
+                    "--radius-x" => {
+                        i += 1;
+                        radius_x = Some(args.get(i).ok_or("--radius-x requires scalar")?.clone());
+                    }
+                    "--axis-y" => {
+                        i += 1;
+                        axis_y = Some(args.get(i).ok_or("--axis-y requires name")?.clone());
+                    }
+                    "--at-y" => {
+                        i += 1;
+                        at_y = Some(args.get(i).ok_or("--at-y requires scalar")?.clone());
+                    }
+                    "--radius-y" => {
+                        i += 1;
+                        radius_y = Some(args.get(i).ok_or("--radius-y requires scalar")?.clone());
+                    }
+                    "--param" => {
+                        i += 1;
+                        params.push(parse_kv(args.get(i).ok_or("--param requires k=v")?)?);
+                    }
+                    "--circumstance" => {
+                        i += 1;
+                        circumstances
+                            .push(parse_kv(args.get(i).ok_or("--circumstance requires k=v")?)?);
+                    }
+                    "--strict-missing" => strict_missing = true,
+                    "--graphula-bin" => {
+                        i += 1;
+                        bin_override =
+                            Some(args.get(i).ok_or("--graphula-bin requires path")?.clone());
+                    }
+                    "--json" => as_json = true,
+                    "-h" | "--help" => {
+                        usage();
+                        return Ok(());
+                    }
+                    other => return Err(format!("unknown flag '{}'", other)),
+                }
+                i += 1;
+            }
+            let out_n = output_node.ok_or("uncertainty requires --output <node>")?;
+            let mode_count = usize::from(dist.is_some())
+                + usize::from(axis.is_some() || at.is_some() || radius.is_some())
+                + usize::from(
+                    axis_x.is_some()
+                        || at_x.is_some()
+                        || radius_x.is_some()
+                        || axis_y.is_some()
+                        || at_y.is_some()
+                        || radius_y.is_some(),
+                );
+            if mode_count != 1 {
+                return Err(
+                    "uncertainty requires exactly one mode: (--axis/--at/--radius), (--dist), or (--axis-x/--at-x/--radius-x --axis-y/--at-y/--radius-y)"
+                        .to_string(),
+                );
+            }
+            let spec = if let Some(dp) = dist {
+                UncertaintyInput::Histogram1D { dist_path: dp }
+            } else if axis.is_some() {
+                UncertaintyInput::Box1D {
+                    axis: axis.ok_or("1D uncertainty requires --axis")?,
+                    at: at.ok_or("1D uncertainty requires --at")?,
+                    radius: radius.ok_or("1D uncertainty requires --radius")?,
+                }
+            } else {
+                UncertaintyInput::Box2D {
+                    axis_x: axis_x.ok_or("2D uncertainty requires --axis-x")?,
+                    at_x: at_x.ok_or("2D uncertainty requires --at-x")?,
+                    radius_x: radius_x.ok_or("2D uncertainty requires --radius-x")?,
+                    axis_y: axis_y.ok_or("2D uncertainty requires --axis-y")?,
+                    at_y: at_y.ok_or("2D uncertainty requires --at-y")?,
+                    radius_y: radius_y.ok_or("2D uncertainty requires --radius-y")?,
+                }
+            };
+            let bin = resolve_graphula_bin(bin_override.as_deref());
+            let rep = analyze_uncertainty(
+                &bin,
+                input,
+                &spec,
+                &out_n,
+                &params,
+                &circumstances,
+                strict_missing,
+            )?;
+            let mut stdout = io::stdout().lock();
+            if as_json {
+                let _ = write_line(&mut stdout, &rep.to_json_string())?;
+            } else {
+                print_uncertainty_human(&mut stdout, &rep)?;
+            }
+            Ok(())
+        }
+        "trial-gate" => {
+            if args.len() < 3 || is_help_flag(&args[1]) || is_help_flag(&args[2]) {
+                if args.get(1).map(|s| is_help_flag(s)).unwrap_or(false)
+                    || args.get(2).map(|s| is_help_flag(s)).unwrap_or(false)
+                {
+                    usage();
+                    return Ok(());
+                }
+                return Err("trial-gate requires <incumbent.json> <candidate.json>".to_string());
+            }
+            let incumbent = Path::new(&args[1]);
+            let candidate = Path::new(&args[2]);
+            let mut opts = TrialGateOptions::default();
+            let mut output_set = false;
+            let mut bin_override: Option<String> = None;
+            let mut as_json = false;
+            let mut i = 3;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--output" => {
+                        i += 1;
+                        opts.output_node = args.get(i).ok_or("--output requires node")?.clone();
+                        output_set = true;
+                    }
+                    "--safety-invariant" => {
+                        i += 1;
+                        let raw = args
+                            .get(i)
+                            .ok_or("--safety-invariant requires circ=val=>verdict")?;
+                        opts.safety_invariants.push(SafetyInvariant::parse(raw)?);
+                    }
+                    "--axis" => {
+                        i += 1;
+                        opts.transition_axis =
+                            Some(args.get(i).ok_or("--axis requires name")?.clone());
+                    }
+                    "--replay" => {
+                        i += 1;
+                        opts.replay_rows =
+                            Some(PathBuf::from(args.get(i).ok_or("--replay requires path")?));
+                    }
+                    "--max-blast-radius" => {
+                        i += 1;
+                        opts.max_blast_radius = Some(
+                            args.get(i)
+                                .ok_or("--max-blast-radius requires scalar")?
+                                .clone(),
+                        );
+                    }
+                    "--trials" => {
+                        i += 1;
+                        opts.trials_path =
+                            Some(PathBuf::from(args.get(i).ok_or("--trials requires path")?));
+                    }
+                    "--max-capital" => {
+                        i += 1;
+                        opts.max_capital =
+                            Some(args.get(i).ok_or("--max-capital requires scalar")?.clone());
+                    }
+                    "--min-discordant" => {
+                        i += 1;
+                        let raw = args.get(i).ok_or("--min-discordant requires integer")?;
+                        opts.min_discordant = raw.parse().map_err(|_| {
+                            format!("invalid --min-discordant '{}': expected integer", raw)
+                        })?;
+                    }
+                    "--alpha" => {
+                        i += 1;
+                        opts.alpha = args.get(i).ok_or("--alpha requires scalar")?.clone();
+                    }
+                    "--graphula-bin" => {
+                        i += 1;
+                        bin_override =
+                            Some(args.get(i).ok_or("--graphula-bin requires path")?.clone());
+                    }
+                    "--json" => as_json = true,
+                    "-h" | "--help" => {
+                        usage();
+                        return Ok(());
+                    }
+                    other => return Err(format!("unknown flag '{}'", other)),
+                }
+                i += 1;
+            }
+            if !output_set {
+                return Err("trial-gate requires --output <node>".to_string());
+            }
+            let bin = resolve_graphula_bin(bin_override.as_deref());
+            let rep = run_trial_gate(&bin, incumbent, candidate, &opts)?;
+            let mut stdout = io::stdout().lock();
+            if as_json {
+                let _ = write_line(&mut stdout, &rep.to_json_string())?;
+            } else {
+                print_trial_gate_human(&mut stdout, &rep)?;
             }
             Ok(())
         }
@@ -532,15 +836,188 @@ fn print_calibrate_human(out: &mut impl Write, rep: &JsonValue) -> Result<(), St
             )? {
                 return Ok(());
             }
-            let _ = write_line(
+            if !write_line(
                 out,
                 &format!(
                     "  metrics: F1={}  Precision={}  Recall={}  FPR={}  (unresolved={}, outsideScope={})",
                     f1, prec, rec, fpr, unres, oos
                 ),
-            )?;
+            )? {
+                return Ok(());
+            }
+            if let Some(st) = m.get("stability").and_then(|v| v.as_obj().ok()) {
+                let sv = st
+                    .get("verdict")
+                    .and_then(|v| v.as_str().ok())
+                    .unwrap_or("n/a");
+                let marg = st
+                    .get("margin_exact")
+                    .and_then(|v| v.as_str().ok())
+                    .unwrap_or("n/a");
+                let ho = st
+                    .get("held_out_f1")
+                    .and_then(|v| v.as_str().ok())
+                    .unwrap_or("n/a");
+                let _ = write_line(
+                    out,
+                    &format!("  stability: {}  margin={}  held_out_f1={}", sv, marg, ho),
+                )?;
+            }
         } else {
             let _ = write_line(out, "  no feasible interval")?;
+        }
+    }
+    Ok(())
+}
+
+fn print_uncertainty_human(out: &mut impl Write, rep: &JsonValue) -> Result<(), String> {
+    let Ok(m) = rep.as_obj() else {
+        return Ok(());
+    };
+    let gid = m
+        .get("graph_id")
+        .and_then(|v| v.as_str().ok())
+        .unwrap_or("");
+    let mode = m.get("mode").and_then(|v| v.as_str().ok()).unwrap_or("");
+    let nom = m
+        .get("nominal_outcome")
+        .and_then(|v| v.as_str().ok())
+        .unwrap_or("");
+    let rob = m
+        .get("robustness")
+        .and_then(|v| v.as_str().ok())
+        .unwrap_or("");
+    let flip_ex = m
+        .get("flip_probability_exact")
+        .and_then(|v| v.as_str().ok())
+        .unwrap_or("0");
+    let flip_dec = m
+        .get("flip_probability_decimal")
+        .and_then(|v| v.as_str().ok())
+        .unwrap_or("0");
+    if !write_line(
+        out,
+        &format!(
+            "Graphula-ML Exact Uncertainty — {} (mode={}, nominal={}, robustness={})",
+            gid, mode, nom, rob
+        ),
+    )? {
+        return Ok(());
+    }
+    if !write_line(
+        out,
+        &format!("  flip_probability: {} ({})", flip_ex, flip_dec),
+    )? {
+        return Ok(());
+    }
+    if let Some(arr) = m.get("verdict_probabilities").and_then(|v| v.as_arr().ok()) {
+        for row in arr {
+            let Ok(rm) = row.as_obj() else {
+                continue;
+            };
+            let outcome = rm
+                .get("outcome")
+                .and_then(|v| v.as_str().ok())
+                .unwrap_or("");
+            let pe = rm
+                .get("probability_exact")
+                .and_then(|v| v.as_str().ok())
+                .unwrap_or("");
+            let pd = rm
+                .get("probability_decimal")
+                .and_then(|v| v.as_str().ok())
+                .unwrap_or("");
+            if !write_line(out, &format!("  P({}) = {} ({})", outcome, pe, pd))? {
+                return Ok(());
+            }
+        }
+    }
+    Ok(())
+}
+
+fn print_trial_gate_human(out: &mut impl Write, rep: &JsonValue) -> Result<(), String> {
+    let Ok(m) = rep.as_obj() else {
+        return Ok(());
+    };
+    let inc = m
+        .get("incumbent_id")
+        .and_then(|v| v.as_str().ok())
+        .unwrap_or("");
+    let cand = m
+        .get("candidate_id")
+        .and_then(|v| v.as_str().ok())
+        .unwrap_or("");
+    let verdict = m.get("verdict").and_then(|v| v.as_str().ok()).unwrap_or("");
+    if !write_line(
+        out,
+        &format!(
+            "Graphula-ML Trial Gate — {} -> {}  VERDICT: {}",
+            inc, cand, verdict
+        ),
+    )? {
+        return Ok(());
+    }
+    if let Some(pt) = m.get("pre_trial").and_then(|v| v.as_obj().ok()) {
+        let sp = pt
+            .get("safety_passed")
+            .and_then(|v| v.as_bool().ok())
+            .unwrap_or(false);
+        let br = pt
+            .get("blast_radius_ok")
+            .and_then(|v| v.as_bool().ok())
+            .unwrap_or(false);
+        let nc = pt
+            .get("new_discontinuous_cliffs")
+            .and_then(|v| v.as_i128().ok())
+            .unwrap_or(0);
+        if !write_line(
+            out,
+            &format!(
+                "  pre_trial: safety_passed={}  blast_radius_ok={}  new_cliffs={}",
+                sp, br, nc
+            ),
+        )? {
+            return Ok(());
+        }
+    }
+    if let Some(lt) = m.get("live_trials").and_then(|v| v.as_obj().ok()) {
+        let cw = lt
+            .get("candidate_wins_discordant")
+            .and_then(|v| v.as_i128().ok())
+            .unwrap_or(0);
+        let iw = lt
+            .get("incumbent_wins_discordant")
+            .and_then(|v| v.as_i128().ok())
+            .unwrap_or(0);
+        let p_ex = lt
+            .get("exact_p_value_candidate_better")
+            .and_then(|v| v.as_str().ok())
+            .unwrap_or("n/a");
+        let p_dec = lt
+            .get("p_value_candidate_better_decimal")
+            .and_then(|v| v.as_str().ok())
+            .unwrap_or("n/a");
+        let delta = lt
+            .get("net_outcome_delta_exact")
+            .and_then(|v| v.as_str().ok())
+            .unwrap_or("n/a");
+        if !write_line(
+            out,
+            &format!(
+                "  live_trials: cand_wins={}  inc_wins={}  exact_p={} ({})  net_delta={}",
+                cw, iw, p_ex, p_dec, delta
+            ),
+        )? {
+            return Ok(());
+        }
+    }
+    if let Some(rs) = m.get("reasons").and_then(|v| v.as_arr().ok()) {
+        for r in rs {
+            if let Ok(s) = r.as_str() {
+                if !write_line(out, &format!("  reason: {}", s))? {
+                    return Ok(());
+                }
+            }
         }
     }
     Ok(())
@@ -577,5 +1054,16 @@ mod tests {
         print_calibrate_human(&mut buf, &rep).unwrap();
         let text = String::from_utf8(buf).unwrap();
         assert!(text.contains("no feasible interval"));
+    }
+
+    #[test]
+    fn safety_invariant_parser_validates_grammar() {
+        let inv = SafetyInvariant::parse("safety_status=policy_violation=>fail").unwrap();
+        assert_eq!(inv.circumstance, "safety_status");
+        assert_eq!(inv.value, "policy_violation");
+        assert_eq!(inv.expected_verdict, "fail");
+        assert!(SafetyInvariant::parse("missing_arrow=1").is_err());
+        assert!(SafetyInvariant::parse("bad=val=>").is_err());
+        assert!(SafetyInvariant::parse("=val=>fail").is_err());
     }
 }
