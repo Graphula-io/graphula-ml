@@ -188,4 +188,87 @@ func TestEndToEndSDK(t *testing.T) {
 	if unfeasible.Tune.Best != nil {
 		t.Fatalf("expected nil Best on exit-2 infeasible tune, got %+v", unfeasible.Tune.Best)
 	}
+
+	// 10. Pillar 1: CalibrateWithOptions (M8 margin + 2-fold consensus + held-out)
+	calStab, err := c.CalibrateWithOptions(
+		ctx,
+		rubricFixture,
+		labeledFixture,
+		"weight_correctness",
+		"verdict",
+		"pass",
+		"f1",
+		CalibrateOptions{
+			MinMargin: "1/50",
+			HeldOut:   labeledFixture,
+			Folds:     2,
+		},
+	)
+	if err != nil {
+		t.Fatalf("CalibrateWithOptions failed: %v", err)
+	}
+	if calStab.Stability == nil || calStab.Stability.MarginExact != "3/70" || calStab.Stability.Verdict != "moderate_plateau" {
+		t.Fatalf("unexpected stability block: %+v", calStab.Stability)
+	}
+
+	// 11. Pillar 2: Exact Uncertainty (1D histogram + 2D noise box)
+	distFixture := filepath.Join(root, "fixtures/rlvr_correctness_dist.json")
+	uHist, err := c.Uncertainty(ctx, rubricFixture, UncertaintyOptions{
+		Output:   "verdict",
+		DistPath: distFixture,
+	})
+	if err != nil {
+		t.Fatalf("Uncertainty histogram failed: %v", err)
+	}
+	if uHist.FlipProbabilityExact != "19/50" || uHist.Robustness != "FRAGILE" {
+		t.Fatalf("unexpected histogram uncertainty: %+v", uHist)
+	}
+	u2D, err := c.Uncertainty(ctx, rubricFixture, UncertaintyOptions{
+		Output:  "verdict",
+		AxisX:   "correctness_score",
+		AtX:     "76",
+		RadiusX: "8",
+		AxisY:   "style_score",
+		AtY:     "70",
+		RadiusY: "10",
+	})
+	if err != nil {
+		t.Fatalf("Uncertainty 2D failed: %v", err)
+	}
+	if u2D.FlipProbabilityExact != "331/768" {
+		t.Fatalf("unexpected 2D flip prob: %s", u2D.FlipProbabilityExact)
+	}
+
+	// 12. Pillar 3: TrialGate (PROMOTE & REJECT on cap breach)
+	candFixture := filepath.Join(root, "fixtures/rlvr_code_reward_candidate.json")
+	trialsFixture := filepath.Join(root, "fixtures/rlvr_paired_trials.jsonl")
+	tgPromote, err := c.TrialGate(ctx, rubricFixture, candFixture, TrialGateOptions{
+		Output:           "verdict",
+		SafetyInvariants: []string{"safety_status=policy_violation=>fail"},
+		TransitionAxis:   "correctness_score",
+		ReplayRows:       labeledFixture,
+		MaxBlastRadius:   "1/4",
+		TrialsPath:       trialsFixture,
+		MaxCapital:       "5000",
+		MinDiscordant:    5,
+		Alpha:            "1/20",
+	})
+	if err != nil {
+		t.Fatalf("TrialGate PROMOTE failed: %v", err)
+	}
+	if tgPromote.Verdict != "PROMOTE" || tgPromote.LiveTrials == nil || tgPromote.LiveTrials.ExactPValueCandidateBetter != "3/512" {
+		t.Fatalf("unexpected TrialGate PROMOTE report: %+v", tgPromote)
+	}
+	tgCapReject, err := c.TrialGate(ctx, rubricFixture, candFixture, TrialGateOptions{
+		Output:           "verdict",
+		SafetyInvariants: []string{"safety_status=policy_violation=>fail"},
+		TrialsPath:       trialsFixture,
+		MaxCapital:       "3000",
+	})
+	if err != nil {
+		t.Fatalf("TrialGate REJECT failed: %v", err)
+	}
+	if tgCapReject.Verdict != "REJECT" || len(tgCapReject.LiveTrials.CapitalCapBreaches) != 7 {
+		t.Fatalf("unexpected TrialGate cap-breach report: %+v", tgCapReject)
+	}
 }
