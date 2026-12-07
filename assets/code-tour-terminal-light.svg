@@ -1,29 +1,46 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="820" height="246" viewBox="0 0 820 246" fill="none">
-  <rect x="0.5" y="0.5" width="819" height="34" rx="6" fill="#f4f1ea" stroke="#ddd6c8"/>
-  <text x="14" y="21" fill="#0284c7" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="11" font-weight="700">$</text>
-  <text x="28" y="21" fill="#52525b" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="10.5" font-weight="600" letter-spacing="0.8">SH · GRAPHULA-ML VERIFIED SESSION</text>
-  <rect x="679.5" y="6.5" width="128" height="21" rx="10.5" fill="#ffffff" stroke="#ddd6c8"/>
-  <text x="743.5" y="20.5" text-anchor="middle" fill="#0d9488" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="10" font-weight="600">EXIT 0 · VERIFIED</text>
-  <text x="14" y="61" fill="#0284c7" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="12.5" font-weight="700">$</text>
-  <text x="30" y="61" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="12.5" xml:space="preserve"><tspan fill="#18181b" font-weight="600">graphula-ml</tspan><tspan fill="#18181b">&#160;</tspan><tspan fill="#18181b">audit-reward</tspan><tspan fill="#18181b">&#160;</tspan><tspan fill="#0284c7">fixtures/rlvr_code_reward.json</tspan></text>
-  <text x="806" y="61" text-anchor="end" fill="#71717a" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-style="italic">all 7 axes</text>
-  <text x="14" y="85" fill="#b45309" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="12" font-weight="700">✓</text>
-  <text x="30" y="85" fill="#b45309" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="12" xml:space="preserve">cliffs:&#160;2&#160;(correctness&gt;=80&#160;+10,&#160;latency&gt;=2000&#160;-25)&#160;·&#160;label_flips:&#160;8</text>
-  <text x="806" y="85" text-anchor="end" fill="#71717a" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="11">exact</text>
-  <line x1="14" y1="94.5" x2="806" y2="94.5" stroke="#ddd6c8" stroke-opacity="0.55" stroke-width="1"/>
-  <text x="14" y="119" fill="#0284c7" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="12.5" font-weight="700">$</text>
-  <text x="30" y="119" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="12.5" xml:space="preserve"><tspan fill="#18181b" font-weight="600">graphula-ml</tspan><tspan fill="#18181b">&#160;</tspan><tspan fill="#18181b">mine-boundary</tspan><tspan fill="#18181b">&#160;</tspan><tspan fill="#0284c7">fixtures/rlvr_code_reward.json</tspan><tspan fill="#18181b">&#160;</tspan><tspan fill="#2563eb">--axis</tspan><tspan fill="#18181b">&#160;</tspan><tspan fill="#18181b">correctness_score</tspan><tspan fill="#18181b">&#160;</tspan><tspan fill="#18181b">...</tspan></text>
-  <text x="806" y="119" text-anchor="end" fill="#71717a" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-style="italic">12 rows</text>
-  <text x="14" y="143" fill="#0284c7" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="12" font-weight="700">✓</text>
-  <text x="30" y="143" fill="#0284c7" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="12" xml:space="preserve">rlvr-07:&#160;45&#160;-&gt;&#160;boundary=170/3&#160;(delta=35/3,&#160;snapped=57)</text>
-  <text x="806" y="143" text-anchor="end" fill="#71717a" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="11">mined</text>
-  <line x1="14" y1="152.5" x2="806" y2="152.5" stroke="#ddd6c8" stroke-opacity="0.55" stroke-width="1"/>
-  <text x="14" y="177" fill="#0284c7" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="12.5" font-weight="700">$</text>
-  <text x="30" y="177" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="12.5" xml:space="preserve"><tspan fill="#18181b" font-weight="600">graphula-ml</tspan><tspan fill="#18181b">&#160;</tspan><tspan fill="#18181b">calibrate</tspan><tspan fill="#18181b">&#160;</tspan><tspan fill="#0284c7">fixtures/rlvr_code_reward.json</tspan><tspan fill="#18181b">&#160;</tspan><tspan fill="#2563eb">--param</tspan><tspan fill="#18181b">&#160;</tspan><tspan fill="#18181b">weight_correctness</tspan><tspan fill="#18181b">&#160;</tspan><tspan fill="#18181b">...</tspan></text>
-  <text x="806" y="177" text-anchor="end" fill="#71717a" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-style="italic">continuous</text>
-  <text x="14" y="201" fill="#0d9488" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="12" font-weight="700">✓</text>
-  <text x="30" y="201" fill="#0d9488" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="12" xml:space="preserve">optimal&#160;interval:&#160;[60,&#160;480/7)&#160;&#160;witness:&#160;450/7&#160;&#160;F1=1&#160;(unresolved=1,&#160;outsideScope=1)</text>
-  <text x="806" y="201" text-anchor="end" fill="#71717a" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="11">proved</text>
-  <line x1="0" y1="214.5" x2="820" y2="214.5" stroke="#ddd6c8" stroke-width="1"/>
-  <text x="14" y="236" fill="#71717a" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="10" letter-spacing="0.4">SESSION 1: EXACT CLIFF AUDIT, RATIONAL BOUNDARY MINING &amp; CONTINUOUS CALIBRATION</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="860" height="394" viewBox="0 0 860 394" fill="none">
+  <rect x="0.5" y="0.5" width="859" height="393" rx="10" fill="#faf8f5" stroke="#ddd6c8" stroke-opacity="0.55"/>
+  <g transform="translate(20, 16)">
+    <rect x="0.5" y="0.5" width="819" height="34" rx="6" fill="#f4f1ea" stroke="#ddd6c8"/>
+    <text x="14" y="21" fill="#0284c7" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="11" font-weight="700">$</text>
+    <text x="28" y="21" fill="#52525b" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="10.5" font-weight="600" letter-spacing="0.8">SH · GRAPHULA-ML VERIFIED SESSION</text>
+    <rect x="679.5" y="6.5" width="128" height="21" rx="10.5" fill="#ffffff" stroke="#ddd6c8"/>
+    <text x="743.5" y="20.5" text-anchor="middle" fill="#0d9488" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="10" font-weight="600">EXIT 0 · VERIFIED</text>
+    <text x="14" y="61" fill="#0284c7" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="12.5" font-weight="700">$</text>
+    <text x="30" y="61" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="12.5" xml:space="preserve"><tspan fill="#18181b" font-weight="600">graphula-ml</tspan><tspan fill="#18181b">&#160;</tspan><tspan fill="#18181b">audit-reward</tspan><tspan fill="#18181b">&#160;</tspan><tspan fill="#0284c7">fixtures/rlvr_code_reward.json</tspan></text>
+    <text x="806" y="61" text-anchor="end" fill="#71717a" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-style="italic">all 7 axes</text>
+    <text x="14" y="85" fill="#b45309" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="12" font-weight="700">✓</text>
+    <text x="30" y="85" fill="#b45309" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="12" xml:space="preserve">cliffs:&#160;2&#160;(correctness&gt;=80&#160;+10,&#160;latency&gt;=2000&#160;-25)&#160;·&#160;label_flips:&#160;8</text>
+    <text x="806" y="85" text-anchor="end" fill="#71717a" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="11">exact</text>
+    <line x1="14" y1="94.5" x2="806" y2="94.5" stroke="#ddd6c8" stroke-opacity="0.55" stroke-width="1"/>
+    <text x="14" y="119" fill="#0284c7" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="12.5" font-weight="700">$</text>
+    <text x="30" y="119" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="12.5" xml:space="preserve"><tspan fill="#18181b" font-weight="600">graphula-ml</tspan><tspan fill="#18181b">&#160;</tspan><tspan fill="#18181b">mine-boundary</tspan><tspan fill="#18181b">&#160;</tspan><tspan fill="#0284c7">fixtures/rlvr_code_reward.json</tspan><tspan fill="#18181b">&#160;</tspan><tspan fill="#2563eb">--axis</tspan><tspan fill="#18181b">&#160;</tspan><tspan fill="#18181b">correctness_score</tspan><tspan fill="#18181b">&#160;</tspan><tspan fill="#18181b">...</tspan></text>
+    <text x="806" y="119" text-anchor="end" fill="#71717a" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-style="italic">12 rows</text>
+    <text x="14" y="143" fill="#0284c7" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="12" font-weight="700">✓</text>
+    <text x="30" y="143" fill="#0284c7" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="12" xml:space="preserve">rlvr-07:&#160;45&#160;-&gt;&#160;boundary=170/3&#160;(delta=35/3,&#160;snapped=57)</text>
+    <text x="806" y="143" text-anchor="end" fill="#71717a" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="11">mined</text>
+    <line x1="14" y1="152.5" x2="806" y2="152.5" stroke="#ddd6c8" stroke-opacity="0.55" stroke-width="1"/>
+    <text x="14" y="177" fill="#0284c7" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="12.5" font-weight="700">$</text>
+    <text x="30" y="177" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="12.5" xml:space="preserve"><tspan fill="#18181b" font-weight="600">graphula-ml</tspan><tspan fill="#18181b">&#160;</tspan><tspan fill="#18181b">calibrate</tspan><tspan fill="#18181b">&#160;</tspan><tspan fill="#0284c7">fixtures/rlvr_code_reward.json</tspan><tspan fill="#18181b">&#160;</tspan><tspan fill="#2563eb">--param</tspan><tspan fill="#18181b">&#160;</tspan><tspan fill="#18181b">weight_correctness</tspan><tspan fill="#18181b">&#160;</tspan><tspan fill="#18181b">...</tspan></text>
+    <text x="806" y="177" text-anchor="end" fill="#71717a" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-style="italic">M8 margin</text>
+    <text x="14" y="201" fill="#0d9488" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="12" font-weight="700">✓</text>
+    <text x="30" y="201" fill="#0d9488" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="12" xml:space="preserve">[60,&#160;480/7)&#160;&#160;margin=3/70&#160;&#160;F1=1&#160;&#160;held_out=1&#160;(unresolved=1,&#160;outsideScope=1)</text>
+    <text x="806" y="201" text-anchor="end" fill="#71717a" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="11">plateau</text>
+    <line x1="14" y1="210.5" x2="806" y2="210.5" stroke="#ddd6c8" stroke-opacity="0.55" stroke-width="1"/>
+    <text x="14" y="235" fill="#0284c7" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="12.5" font-weight="700">$</text>
+    <text x="30" y="235" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="12.5" xml:space="preserve"><tspan fill="#18181b" font-weight="600">graphula-ml</tspan><tspan fill="#18181b">&#160;</tspan><tspan fill="#18181b">uncertainty</tspan><tspan fill="#18181b">&#160;</tspan><tspan fill="#0284c7">fixtures/rlvr_code_reward.json</tspan><tspan fill="#18181b">&#160;</tspan><tspan fill="#2563eb">--axis-x</tspan><tspan fill="#18181b">&#160;</tspan><tspan fill="#18181b">correctness_score</tspan><tspan fill="#18181b">&#160;</tspan><tspan fill="#18181b">...</tspan></text>
+    <text x="806" y="235" text-anchor="end" fill="#71717a" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-style="italic">2D exact</text>
+    <text x="14" y="259" fill="#b45309" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="12" font-weight="700">✓</text>
+    <text x="30" y="259" fill="#b45309" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="12" xml:space="preserve">P(pass)=437/768&#160;&#160;P(review)=331/768&#160;&#160;flip=331/768&#160;(0.43099)</text>
+    <text x="806" y="259" text-anchor="end" fill="#71717a" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="11">exact</text>
+    <line x1="14" y1="268.5" x2="806" y2="268.5" stroke="#ddd6c8" stroke-opacity="0.55" stroke-width="1"/>
+    <text x="14" y="293" fill="#0284c7" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="12.5" font-weight="700">$</text>
+    <text x="30" y="293" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="12.5" xml:space="preserve"><tspan fill="#18181b" font-weight="600">graphula-ml</tspan><tspan fill="#18181b">&#160;</tspan><tspan fill="#18181b">trial-gate</tspan><tspan fill="#18181b">&#160;</tspan><tspan fill="#0284c7">rlvr_code_reward.json</tspan><tspan fill="#18181b">&#160;</tspan><tspan fill="#0284c7">rlvr_code_reward_candidate.json</tspan><tspan fill="#18181b">&#160;</tspan><tspan fill="#18181b">...</tspan></text>
+    <text x="806" y="293" text-anchor="end" fill="#71717a" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-style="italic">paired</text>
+    <text x="14" y="317" fill="#0284c7" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="12" font-weight="700">✓</text>
+    <text x="30" y="317" fill="#0284c7" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="12" xml:space="preserve">VERDICT:&#160;PROMOTE&#160;&#160;safety=true&#160;&#160;wins=10/11&#160;&#160;exact_p=3/512&#160;(0.005859)</text>
+    <text x="806" y="317" text-anchor="end" fill="#71717a" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="11">proved</text>
+    <line x1="0" y1="330.5" x2="820" y2="330.5" stroke="#ddd6c8" stroke-width="1"/>
+    <text x="14" y="352" fill="#71717a" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="10" letter-spacing="0.4">SESSION 1: EXACT CLIFF AUDIT, RATIONAL BOUNDARY MINING &amp; CONTINUOUS CALIBRATION</text>
+  </g>
 </svg>

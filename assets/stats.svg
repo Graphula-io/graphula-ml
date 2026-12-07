@@ -16,7 +16,7 @@
   <g clip-path="url(#statsClip)">
     <rect width="860" height="128" fill="#0d162d"/>
     <rect x="0" y="0" width="860" height="3" fill="url(#statsSpec)"/>
-    <text x="28" y="27" fill="#5bc8ff" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="10" font-weight="600" letter-spacing="1.4">VERIFIED ON SYNTHETIC RLVR &amp; TREE FIXTURES  ·  sh hack/ci.sh</text>
+    <text x="28" y="27" fill="#5bc8ff" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="10" font-weight="600" letter-spacing="1.4">VERIFIED ON SYNTHETIC RLVR, UNCERTAINTY &amp; TRIAL FIXTURES  ·  sh hack/ci.sh</text>
     <g transform="translate(28, 38)">
       <g clip-path="url(#statsTileClip)">
         <rect width="192" height="76" fill="#111d3a"/>
@@ -30,22 +30,22 @@
     <g transform="translate(232, 38)">
       <g clip-path="url(#statsTileClip)">
         <rect width="192" height="76" fill="#111d3a"/>
-        <rect x="0" y="0" width="192" height="3" fill="#f5b855"/>
-      </g>
-      <rect x="0.5" y="0.5" width="191" height="75" rx="9.5" stroke="#243356"/>
-      <text x="14" y="21" fill="#f5b855" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="10" font-weight="600" letter-spacing="0.9">RLVR AUDIT</text>
-      <text x="14" y="48" fill="#f1f5fb" font-family="Georgia, 'Times New Roman', serif" font-size="22" font-weight="700">2 + 8</text>
-      <text x="14" y="65" fill="#98a7c4" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11">2 cliffs · 8 label flips</text>
-    </g>
-    <g transform="translate(436, 38)">
-      <g clip-path="url(#statsTileClip)">
-        <rect width="192" height="76" fill="#111d3a"/>
         <rect x="0" y="0" width="192" height="3" fill="#38d9c0"/>
       </g>
       <rect x="0.5" y="0.5" width="191" height="75" rx="9.5" stroke="#243356"/>
       <text x="14" y="21" fill="#38d9c0" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="10" font-weight="600" letter-spacing="0.9">EXACT CALIBRATE</text>
       <text x="14" y="48" fill="#f1f5fb" font-family="Georgia, 'Times New Roman', serif" font-size="22" font-weight="700">[60, 480/7)</text>
-      <text x="14" y="65" fill="#98a7c4" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11">F1 = 1 · zero grid search</text>
+      <text x="14" y="65" fill="#98a7c4" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11">F1 = 1 · margin 3/70</text>
+    </g>
+    <g transform="translate(436, 38)">
+      <g clip-path="url(#statsTileClip)">
+        <rect width="192" height="76" fill="#111d3a"/>
+        <rect x="0" y="0" width="192" height="3" fill="#f5b855"/>
+      </g>
+      <rect x="0.5" y="0.5" width="191" height="75" rx="9.5" stroke="#243356"/>
+      <text x="14" y="21" fill="#f5b855" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="10" font-weight="600" letter-spacing="0.9">2D FLIP PROB</text>
+      <text x="14" y="48" fill="#f1f5fb" font-family="Georgia, 'Times New Roman', serif" font-size="22" font-weight="700">331/768</text>
+      <text x="14" y="65" fill="#98a7c4" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11">Zero Monte Carlo noise</text>
     </g>
     <g transform="translate(640, 38)">
       <g clip-path="url(#statsTileClip)">
@@ -53,9 +53,9 @@
         <rect x="0" y="0" width="192" height="3" fill="#a285f2"/>
       </g>
       <rect x="0.5" y="0.5" width="191" height="75" rx="9.5" stroke="#243356"/>
-      <text x="14" y="21" fill="#a285f2" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="10" font-weight="600" letter-spacing="0.9">SAFETY PRUNE</text>
-      <text x="14" y="48" fill="#f1f5fb" font-family="Georgia, 'Times New Roman', serif" font-size="22" font-weight="700">7 / 7</text>
-      <text x="14" y="65" fill="#98a7c4" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11">Zero-influence axes proved</text>
+      <text x="14" y="21" fill="#a285f2" font-family="'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace" font-size="10" font-weight="600" letter-spacing="0.9">TRIAL GATE</text>
+      <text x="14" y="48" fill="#f1f5fb" font-family="Georgia, 'Times New Roman', serif" font-size="22" font-weight="700">PROMOTE</text>
+      <text x="14" y="65" fill="#98a7c4" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11">p = 3/512 · 0 cap breaches</text>
     </g>
   </g>
   <rect x="0.5" y="0.5" width="859" height="127" rx="14" stroke="#243356"/>

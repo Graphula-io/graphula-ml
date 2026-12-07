@@ -31,7 +31,7 @@
     { "label": "Design Doc", "url": "docs/DESIGN.md", "accent": "amber" }
   ],
   "stats": {
-    "eyebrow": "VERIFIED ON SYNTHETIC RLVR & TREE FIXTURES  ·  sh hack/ci.sh",
+    "eyebrow": "VERIFIED ON SYNTHETIC RLVR, UNCERTAINTY & TRIAL FIXTURES  ·  sh hack/ci.sh",
     "items": [
       {
         "label": "RUNTIME DEPS",
@@ -40,21 +40,21 @@
         "accent": "cyan"
       },
       {
-        "label": "RLVR AUDIT",
-        "value": "2 + 8",
-        "detail": "2 cliffs · 8 label flips",
-        "accent": "amber"
-      },
-      {
         "label": "EXACT CALIBRATE",
         "value": "[60, 480/7)",
-        "detail": "F1 = 1 · zero grid search",
+        "detail": "F1 = 1 · margin 3/70",
         "accent": "teal"
       },
       {
-        "label": "SAFETY PRUNE",
-        "value": "7 / 7",
-        "detail": "Zero-influence axes proved",
+        "label": "2D FLIP PROB",
+        "value": "331/768",
+        "detail": "Zero Monte Carlo noise",
+        "accent": "amber"
+      },
+      {
+        "label": "TRIAL GATE",
+        "value": "PROMOTE",
+        "detail": "p = 3/512 · 0 cap breaches",
         "accent": "violet"
       }
     ]
@@ -123,8 +123,14 @@
         { "kind": "cmd", "text": "graphula-ml mine-boundary fixtures/rlvr_code_reward.json --axis correctness_score ...", "note": "12 rows" },
         { "kind": "out", "marker": "✓", "accent": "cyan", "text": "rlvr-07: 45 -> boundary=170/3 (delta=35/3, snapped=57)", "right": "mined" },
         { "kind": "sep" },
-        { "kind": "cmd", "text": "graphula-ml calibrate fixtures/rlvr_code_reward.json --param weight_correctness ...", "note": "continuous" },
-        { "kind": "out", "marker": "✓", "accent": "teal", "text": "optimal interval: [60, 480/7)  witness: 450/7  F1=1 (unresolved=1, outsideScope=1)", "right": "proved" }
+        { "kind": "cmd", "text": "graphula-ml calibrate fixtures/rlvr_code_reward.json --param weight_correctness ...", "note": "M8 margin" },
+        { "kind": "out", "marker": "✓", "accent": "teal", "text": "[60, 480/7)  margin=3/70  F1=1  held_out=1 (unresolved=1, outsideScope=1)", "right": "plateau" },
+        { "kind": "sep" },
+        { "kind": "cmd", "text": "graphula-ml uncertainty fixtures/rlvr_code_reward.json --axis-x correctness_score ...", "note": "2D exact" },
+        { "kind": "out", "marker": "✓", "accent": "amber", "text": "P(pass)=437/768  P(review)=331/768  flip=331/768 (0.43099)", "right": "exact" },
+        { "kind": "sep" },
+        { "kind": "cmd", "text": "graphula-ml trial-gate rlvr_code_reward.json rlvr_code_reward_candidate.json ...", "note": "paired" },
+        { "kind": "out", "marker": "✓", "accent": "cyan", "text": "VERDICT: PROMOTE  safety=true  wins=10/11  exact_p=3/512 (0.005859)", "right": "proved" }
       ]
     },
     "milestones-table": {
