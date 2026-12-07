@@ -97,6 +97,37 @@ impl ExactUint {
         }
     }
 
+    pub fn trailing_zeros(&self) -> usize {
+        for (idx, &limb) in self.limbs.iter().enumerate() {
+            if limb != 0 {
+                return idx * 32 + limb.trailing_zeros() as usize;
+            }
+        }
+        0
+    }
+
+    pub fn shr(&self, bits: usize) -> Self {
+        if self.is_zero() || bits == 0 {
+            return self.clone();
+        }
+        let word_shift = bits / 32;
+        let bit_shift = bits % 32;
+        if word_shift >= self.limbs.len() {
+            return Self::zero();
+        }
+        let mut out = Vec::with_capacity(self.limbs.len() - word_shift);
+        for i in word_shift..self.limbs.len() {
+            let mut v = self.limbs[i] >> bit_shift;
+            if bit_shift != 0 && i + 1 < self.limbs.len() {
+                v |= self.limbs[i + 1] << (32 - bit_shift);
+            }
+            out.push(v);
+        }
+        let mut res = Self { limbs: out };
+        res.normalize();
+        res
+    }
+
     pub fn pow2(exp: usize) -> Self {
         let mut out = Self::zero();
         out.set_bit(exp);
@@ -130,9 +161,9 @@ impl ExactUint {
         res
     }
 
-    /// Subtracts `other` from `self`; caller must ensure `self >= other`.
+    /// Subtracts `other` from `self`; panics if `self < other`.
     pub fn sub(&self, other: &Self) -> Self {
-        debug_assert!(self >= other);
+        assert!(self >= other, "ExactUint subtraction underflow");
         let mut out = Vec::with_capacity(self.limbs.len());
         let mut borrow = 0i64;
         for i in 0..self.limbs.len() {
@@ -581,8 +612,15 @@ pub fn exact_binomial_upper_tail(k: usize, n: usize) -> Result<ExactRat, String>
         coeff = next;
         sum = sum.add(&coeff);
     }
-    let denom = ExactUint::pow2(n);
-    ExactRat::from_parts(false, sum, denom)
+    // Reduce sum / 2^n directly via trailing zero bits in O(n) instead of generic Euclidean GCD.
+    let tz = sum.trailing_zeros().min(n);
+    let reduced_num = sum.shr(tz);
+    let reduced_den = ExactUint::pow2(n - tz);
+    Ok(ExactRat {
+        neg: false,
+        num: reduced_num,
+        den: reduced_den,
+    })
 }
 
 #[cfg(test)]
@@ -603,7 +641,27 @@ mod tests {
     }
 
     #[test]
-    fn exact_binomial_tail_matches_known_values() {
+    fn exact_uint_multi_limb_mul_div_gcd_and_shift() {
+        // Exercise > 2^128 multi-limb mul, bitwise div_rem, and Euclidean gcd
+        let a = ExactUint::from_decimal_str("340282366920938463463374607431768211457").unwrap(); // 2^128 + 1
+        let b = ExactUint::from_decimal_str("18446744073709551617").unwrap(); // 2^64 + 1
+        let prod = a.mul(&b);
+        let (q, r) = prod.div_rem(&b);
+        assert_eq!(q, a);
+        assert!(r.is_zero());
+
+        let factor = ExactUint::from_decimal_str("1000000000000000000000003").unwrap();
+        let x = factor.mul(&ExactUint::from_u64(17));
+        let y = factor.mul(&ExactUint::from_u64(23));
+        assert_eq!(ExactUint::gcd(x, y), factor);
+
+        let p = ExactUint::pow2(130).mul_u32(7);
+        assert_eq!(p.trailing_zeros(), 130);
+        assert_eq!(p.shr(130), ExactUint::from_u64(7));
+    }
+
+    #[test]
+    fn exact_binomial_tail_matches_known_values_and_scales_to_max() {
         assert_eq!(exact_binomial_upper_tail(0, 0).unwrap(), ExactRat::one());
         assert_eq!(
             exact_binomial_upper_tail(1, 1).unwrap(),
@@ -623,6 +681,11 @@ mod tests {
             exact_binomial_upper_tail(9, 10).unwrap(),
             ExactRat::parse_exact("11/1024").unwrap()
         );
+        // Multi-limb exact binomial at n=100 (> 2^64) and n=4096 (MAX_BINOMIAL_TRIALS)
+        let p_100 = exact_binomial_upper_tail(60, 100).unwrap();
+        assert_eq!(p_100.to_decimal_approx(6), "0.028444");
+        let p_half_4096 = exact_binomial_upper_tail(2049, 4096).unwrap();
+        assert!(p_half_4096 < ExactRat::parse_exact("1/2").unwrap());
         // Exceeding MAX_BINOMIAL_TRIALS fails closed
         assert!(exact_binomial_upper_tail(1, MAX_BINOMIAL_TRIALS + 1).is_err());
     }
