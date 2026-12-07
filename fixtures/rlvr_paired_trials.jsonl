@@ -1,0 +1,12 @@
+{"id":"trial-01","incumbent_win":false,"candidate_win":true,"incumbent_outcome":"-12.5","candidate_outcome":"18.25","capital_used":"1500"}
+{"id":"trial-02","incumbent_win":false,"candidate_win":true,"incumbent_outcome":"4","candidate_outcome":"14.5","capital_used":"2000"}
+{"id":"trial-03","incumbent_win":true,"candidate_win":true,"incumbent_outcome":"10","candidate_outcome":"10","capital_used":"2500"}
+{"id":"trial-04","incumbent_win":false,"candidate_win":true,"incumbent_outcome":"-5","candidate_outcome":"11.25","capital_used":"2800"}
+{"id":"trial-05","incumbent_win":true,"candidate_win":false,"incumbent_outcome":"9","candidate_outcome":"2.5","capital_used":"3000"}
+{"id":"trial-06","incumbent_win":false,"candidate_win":true,"incumbent_outcome":"-8","candidate_outcome":"15","capital_used":"3200"}
+{"id":"trial-07","incumbent_win":false,"candidate_win":true,"incumbent_outcome":"1","candidate_outcome":"12","capital_used":"3500"}
+{"id":"trial-08","incumbent_win":false,"candidate_win":true,"incumbent_outcome":"-3","candidate_outcome":"9.5","capital_used":"3600"}
+{"id":"trial-09","incumbent_win":false,"candidate_win":true,"incumbent_outcome":"0","candidate_outcome":"14","capital_used":"3800"}
+{"id":"trial-10","incumbent_win":false,"candidate_win":true,"incumbent_outcome":"-6","candidate_outcome":"11","capital_used":"4000"}
+{"id":"trial-11","incumbent_win":false,"candidate_win":true,"incumbent_outcome":"2","candidate_outcome":"16","capital_used":"4100"}
+{"id":"trial-12","incumbent_win":false,"candidate_win":true,"incumbent_outcome":"-4","candidate_outcome":"13","capital_used":"4200"}
