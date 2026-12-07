@@ -417,6 +417,9 @@ func (c *Client) CalibrateWithOptions(
 	if opts.HeldOut != "" {
 		args = append(args, "--held-out", opts.HeldOut)
 	}
+	if opts.Folds < 0 {
+		return nil, fmt.Errorf("folds must be >= 2 (or 0 to disable), got %d", opts.Folds)
+	}
 	if opts.Folds > 0 {
 		args = append(args, "--folds", strconv.Itoa(opts.Folds))
 	}
@@ -452,12 +455,31 @@ func (c *Client) Uncertainty(ctx context.Context, inputPath string, opts Uncerta
 	if strings.TrimSpace(opts.Output) == "" {
 		return nil, fmt.Errorf("uncertainty requires non-empty Output")
 	}
+	hasDist := opts.DistPath != ""
+	has1D := opts.Axis != "" || opts.At != "" || opts.Radius != ""
+	has2D := opts.AxisX != "" || opts.AtX != "" || opts.RadiusX != "" || opts.AxisY != "" || opts.AtY != "" || opts.RadiusY != ""
+	modes := 0
+	if hasDist {
+		modes++
+	}
+	if has1D {
+		modes++
+	}
+	if has2D {
+		modes++
+	}
+	if modes != 1 {
+		return nil, fmt.Errorf("uncertainty requires exactly one mode: DistPath, 1D (Axis/At/Radius), or 2D (AxisX/AxisY)")
+	}
 	args := []string{"uncertainty", inputPath, "--output", opts.Output}
-	if opts.DistPath != "" {
+	if hasDist {
 		args = append(args, "--dist", opts.DistPath)
-	} else if opts.Axis != "" {
+	} else if has1D {
 		if err := validateKey("axis", opts.Axis); err != nil {
 			return nil, err
+		}
+		if opts.At == "" || opts.Radius == "" {
+			return nil, fmt.Errorf("1D uncertainty requires non-empty At and Radius")
 		}
 		args = append(args, "--axis", opts.Axis, "--at", opts.At, "--radius", opts.Radius)
 	} else {
@@ -466,6 +488,9 @@ func (c *Client) Uncertainty(ctx context.Context, inputPath string, opts Uncerta
 		}
 		if err := validateKey("axis-y", opts.AxisY); err != nil {
 			return nil, err
+		}
+		if opts.AtX == "" || opts.RadiusX == "" || opts.AtY == "" || opts.RadiusY == "" {
+			return nil, fmt.Errorf("2D uncertainty requires non-empty AtX, RadiusX, AtY, and RadiusY")
 		}
 		args = append(args,
 			"--axis-x", opts.AxisX, "--at-x", opts.AtX, "--radius-x", opts.RadiusX,
@@ -528,6 +553,9 @@ func (c *Client) TrialGate(ctx context.Context, incumbentPath, candidatePath str
 	}
 	if opts.MaxCapital != "" {
 		args = append(args, "--max-capital", opts.MaxCapital)
+	}
+	if opts.MinDiscordant < 0 {
+		return nil, fmt.Errorf("min_discordant must be >= 0, got %d", opts.MinDiscordant)
 	}
 	if opts.MinDiscordant > 0 {
 		args = append(args, "--min-discordant", strconv.Itoa(opts.MinDiscordant))

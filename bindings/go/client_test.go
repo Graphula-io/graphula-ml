@@ -271,4 +271,21 @@ func TestEndToEndSDK(t *testing.T) {
 	if tgCapReject.Verdict != "REJECT" || len(tgCapReject.LiveTrials.CapitalCapBreaches) != 7 {
 		t.Fatalf("unexpected TrialGate cap-breach report: %+v", tgCapReject)
 	}
+
+	// 13. SDK input validation guards (mode exclusivity & negative integers)
+	if _, err := c.Uncertainty(ctx, rubricFixture, UncertaintyOptions{
+		Output:   "verdict",
+		DistPath: distFixture,
+		Axis:     "correctness_score",
+		At:       "78",
+		Radius:   "6",
+	}); err == nil {
+		t.Fatalf("expected error when both DistPath and Axis are set")
+	}
+	if _, err := c.CalibrateWithOptions(ctx, rubricFixture, labeledFixture, "weight_correctness", "verdict", "pass", "f1", CalibrateOptions{Folds: -2}); err == nil {
+		t.Fatalf("expected error on negative Folds")
+	}
+	if _, err := c.TrialGate(ctx, rubricFixture, candFixture, TrialGateOptions{Output: "verdict", MinDiscordant: -1}); err == nil {
+		t.Fatalf("expected error on negative MinDiscordant")
+	}
 }
