@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 46 256 164" width="256" height="164" role="img" aria-label="Graphula ML flying polytope bat">
+    <defs>
+      <linearGradient id="bat-l1" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0%" stop-color="#A855F7"/>
+        <stop offset="100%" stop-color="#6D28D9"/>
+      </linearGradient>
+      <linearGradient id="bat-l2" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="#334155"/>
+        <stop offset="100%" stop-color="#0F172A"/>
+      </linearGradient>
+      <linearGradient id="bat-l3" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="#1E293B"/>
+        <stop offset="100%" stop-color="#090D16"/>
+      </linearGradient>
+      <linearGradient id="bat-r1" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0%" stop-color="#8B5CF6"/>
+        <stop offset="100%" stop-color="#5B21B6"/>
+      </linearGradient>
+      <linearGradient id="bat-r2" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="#1E293B"/>
+        <stop offset="100%" stop-color="#0B1120"/>
+      </linearGradient>
+      <linearGradient id="bat-r3" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="#0F172A"/>
+        <stop offset="100%" stop-color="#070B13"/>
+      </linearGradient>
+    </defs>
+
+    <!-- Left wing — 3 convex polytope facets -->
+    <polygon points="22,134 62,68 102,118 62,168" fill="url(#bat-l1)" stroke="#070812" stroke-width="3" stroke-linejoin="round"/>
+    <polygon points="62,168 102,118 100,158" fill="url(#bat-l2)" stroke="#070812" stroke-width="3" stroke-linejoin="round"/>
+    <polygon points="102,118 128,190 100,158" fill="url(#bat-l3)" stroke="#070812" stroke-width="3" stroke-linejoin="round"/>
+
+    <!-- Right wing — 3 convex polytope facets -->
+    <polygon points="234,134 194,68 154,118 194,168" fill="url(#bat-r1)" stroke="#070812" stroke-width="3" stroke-linejoin="round"/>
+    <polygon points="194,168 154,118 156,158" fill="url(#bat-r2)" stroke="#070812" stroke-width="3" stroke-linejoin="round"/>
+    <polygon points="154,118 128,190 156,158" fill="url(#bat-r3)" stroke="#070812" stroke-width="3" stroke-linejoin="round"/>
+
+    <!-- Sculpted origami center body & pointed ears -->
+    <polygon points="102,118 112,72 128,102 128,190" fill="#1E2235" stroke="#070812" stroke-width="2.6" stroke-linejoin="round"/>
+    <polygon points="128,102 144,72 154,118 128,190" fill="#0F1220" stroke="#070812" stroke-width="2.6" stroke-linejoin="round"/>
+    <line x1="128" y1="102" x2="128" y2="190" stroke="#D8B4FE" stroke-opacity="0.5" stroke-width="2"/>
+    <polygon points="109,106 113,85 121,103" fill="#C084FC" fill-opacity="0.38"/>
+    <polygon points="147,106 143,85 135,103" fill="#A855F7" fill-opacity="0.44"/>
+
+    <!-- Crisp piecewise-linear graph spine -->
+    <polyline points="22,134 62,68 102,118 112,72 128,102 144,72 154,118 194,68 234,134"
+              fill="none" stroke="#FAF5FF" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round"/>
+
+    <!-- Luminous DAG vertex nodes -->
+    <circle cx="22" cy="134" r="7.5" fill="#0B1120" stroke="#C084FC" stroke-width="3.8"/>
+    <circle cx="62" cy="68" r="9" fill="#0B1120" stroke="#C084FC" stroke-width="4"/>
+    <circle cx="194" cy="68" r="9" fill="#0B1120" stroke="#C084FC" stroke-width="4"/>
+    <circle cx="234" cy="134" r="7.5" fill="#0B1120" stroke="#C084FC" stroke-width="3.8"/>
+    <circle cx="128" cy="102" r="5.5" fill="#FAF5FF" stroke="#070812" stroke-width="2.5"/>
+    <circle cx="128" cy="190" r="7.5" fill="#0B1120" stroke="#8B5CF6" stroke-width="3.8"/>
+</svg>

@@ -1,6 +1,6 @@
 <!-- markframe:start -->
 <p align="center">
-  <picture><source media="(prefers-color-scheme: dark)" srcset="./assets/hero.svg"/><source media="(prefers-color-scheme: light)" srcset="./assets/hero-light.svg"/><img src="./assets/hero.svg" width="100%" alt="Exact auditing &amp; calibration for ML rubrics and trees."/></picture>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="./assets/hero.svg"/><source media="(prefers-color-scheme: light)" srcset="./assets/hero-light.svg"/><img src="./assets/hero.svg" width="100%" alt="Graphula ML -- Exact auditing &amp; calibration for ML rubrics and trees."/></picture>
 </p>
 
 <p align="center">

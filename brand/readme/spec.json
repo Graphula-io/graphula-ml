@@ -2,11 +2,18 @@
   "palette": "spectral-navy",
   "light_palette": "warm-paper",
   "hero": {
+    "mark": {
+      "svg_file": "../../assets/logo-mark.svg",
+      "preserve_colors": true,
+      "full_bleed": true
+    },
+    "wordmark": "Graphula ML",
     "eyebrow": "GRAPHULA-IO  ·  APACHE-2.0  ·  v0.1.0-alpha.0",
     "headline": [
       "Exact auditing & calibration",
       "for ML rubrics and trees."
     ],
+    "headline_second_accent": "violet",
     "subtitle": "Compile RLVR rubrics and decision trees into graphula/v1: audit cliffs, mine boundaries, and calibrate without grid search.",
     "chips": [
       { "label": "Zero-Dep Rust", "accent": "cyan" },
