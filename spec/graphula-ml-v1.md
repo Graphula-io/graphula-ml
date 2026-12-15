@@ -1,8 +1,8 @@
 # Graphula-ML v1 Specification
 
-Status: `v0.1.0-alpha.0` (verified locally across `M0`–`M1`).
+Status: `v0.1.0-alpha.0` (verified locally across `M0`–`M3`).
 
-Graphula-ML defines three input schemas (`graphula.ml.tree/v1`, `graphula.ml.rubric/v1`, and `graphula.ml.dist/v1`) plus paired trial JSONL records targeting public [Graphula](https://github.com/Graphula-io/graphula) `graphula/v1`, and five canonical JSON output schemas produced by its auditing, boundary-mining, calibration, uncertainty, and trial-gating commands.
+Graphula-ML defines four exact input schemas (`graphula.ml.tree/v1`, `graphula.ml.rubric/v1`, `graphula.ml.ensemble/v1`, and `graphula.ml.dist/v1`), an explicit float-to-exact quantization importer for Apache-2.0 `netstar-labs/grove` v1/v2 JSON models (`import-grove`), paired trial JSONL records targeting public [Graphula](https://github.com/Graphula-io/graphula) `graphula/v1`, and canonical JSON output schemas produced by its auditing, boundary-mining, calibration, multi-parameter descent, uncertainty, conformal, explanation, and trial-gating commands (plus standalone zero-JS CSP HTML/SVG `viz` reports and a zero-dependency JSON-RPC 2.0 `mcp` server).
 
 ## 1. Exact Scalar Rule (Global Invariant)
 
@@ -195,3 +195,67 @@ Each line represents one paired live trial where incumbent and candidate ran sid
 - `verdict`: `"PROMOTE"`, `"HOLD"`, or `"REJECT"`.
 - `pre_trial`: 1D per-axis safety invariant checks across all declared parameters around default non-target state (`safety_passed`, per-invariant actual verdict, `skipped_unbounded_axes` rejected fail-closed, and zero-influence axis pruning; joint multi-axis or multi-circumstance interactions in arbitrary `graphula/v1` require explicit structural/2D checks), informational cliff delta (`new_discontinuous_cliffs`), and exact blast radius (`transition` and/or `replay` drift fractions checked against `--max-blast-radius`).
 - `live_trials`: discordant head-to-head counts (`candidate_wins_discordant`, `incumbent_wins_discordant`, `ties`), exact arbitrary-precision one-sided binomial sign-test p-values (`exact_p_value_candidate_better`, `exact_p_value_incumbent_better`, max `4096` discordant pairs), exact `net_outcome_delta_exact`, `max_capital_observed`, and `capital_cap_breaches`.
+
+---
+
+## 7. Multi-Tree Additive Ensembles & Native `grove` Bridge (M2)
+
+### Input Schema: `graphula.ml.ensemble/v1`
+
+Represents a bounded additive axis-aligned decision-tree ensemble (binary, multiclass argmax, or regression) with optional hard circumstance overrides and optional training-range `outside_scope` guards. Raw IEEE-754 JSON floats are rejected fail-closed.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `schema` | string | yes | Must equal `"graphula.ml.ensemble/v1"` |
+| `id` | string | yes | Stable graph identifier |
+| `objective` | `"binary"` \| `"multiclass"` \| `"regression"` | yes | Scoring & verdict head |
+| `classes` | array of string | binary/multiclass | Ordered class labels (2 for `binary`, `>= 2` for `multiclass`) |
+| `base` | array of exact scalar | yes | Per-class base margins (`1` for binary/regression, `C` for multiclass) |
+| `margin` | exact scalar | no | Tunable binary decision cutoff `decision_margin` (default `"0"`) |
+| `enforce_training_ranges` | bool | no | Emit outermost `outside_scope` guards when any feature leaves `[min, max]` |
+| `features` | array | yes | Non-empty list `{name, unit?, min, max, default, monotone? (-1|0|+1)}` |
+| `circumstances` | array | no | Discrete context enums `{name, values, default}` |
+| `overrides` | array | no | Hard policy overrides `{name, circumstance, value, outside_scope?: bool, verdict?}` |
+| `trees` | array | yes | `1..=256` flat indexed trees (`<= 16384` total nodes, depth `<= 32`), each `{id, class_index, nodes}` |
+| `provenance` | object | no | Optional quantization audit record (`source_format`, `source_hash`, `scale_decimals`, `max_score_error_bound`, `tree_count`, `node_count`) |
+
+Compilation (`compile-ensemble`) emits each tree as its own `graphula/v1` DAG node (`tree_0`, …) and folds sums via a balanced binary `add` tree (`O(log T)` AST depth), exposing `raw_score` (or `score_<class>` for multiclass) and `verdict`.
+
+### Explicit Quantization Boundary: `import-grove`
+
+`import-grove` converts Apache-2.0 `netstar-labs/grove` v1/v2 `model.json` exports (handling Go `omitempty` zero fields) into exact `graphula.ml.ensemble/v1` by uniformly quantizing thresholds and leaf values onto `10^-d` (`--scale-decimals`, default `6`). It enforces DAG single-parent topology and exact monotone constraints (`monotone: [-1|0|+1]`) fail-closed, and records the provable worst-case raw-score error bound `(1 + rounds) / (2 * 10^d)` in `provenance.max_score_error_bound`.
+
+### Output Schema: `graphula.ml.ensemble_audit/v1` (`audit-ensemble --json`)
+
+Exact 2D pairwise interaction audit using per-tree active-split pruning and exact `ExactRat` 2D rectangle difference arrays + prefix sums (`MAX_PAIRWISE_GRID_CELLS = 250000`):
+
+- Reports `nx_cells`, `ny_cells`, `cell_count`, `flip_edges`, `verdict_counts`, `slice_x_verdicts`, `slice_y_verdicts`, `joint_only_verdicts` (verdicts reachable in 2D that neither 1D nominal slice can reach), and `cheapest_2d_flip` (exact minimal normalized L1 witness).
+
+---
+
+## 8. Conformal Prediction, Leakage Guard, Multi-Param Descent, `why`/`viz`, & MCP (M3)
+
+### Canonical Leakage Guard (`leakage_check`)
+
+Attached automatically to `calibrate --held-out`, `calibrate-multi --held-out`, and `conformal --test`: computes order-independent canonical feature+circumstance JSONL row hashes (ignoring row `id` and `expected`) and flags exact overlaps (`status: "clean"` or `"overlap_detected"`). Passing `--fail-on-overlap` exits non-zero whenever `exact_overlap_count > 0`.
+
+### Output Schema: `graphula.ml.conformal/v1` (`conformal --json`)
+
+Exact arbitrary-precision split conformal prediction (`--mode class` Mondrian per-class or `--mode marginal`) over any numeric `--score-node`:
+
+- Computes exact integer rank `ceil((n + 1) * (1 - alpha))` via `ExactRat::ceil_usize()` with zero float nudge.
+- Preserves `calibration_unresolved` and `calibration_outside_scope` explicitly.
+- Emits per-class finite `score_cutoff` (`all_included` when `n < min_rows_for_finite_threshold`), `leakage_check`, and optional `test_evaluation` (`overall_coverage`, `per_class_coverage`, `singletons`, `ambiguous_multi_class`, `empty_sets`).
+
+### Output Schema: `graphula.ml.calibrate_multi/v1` (`calibrate-multi --json`)
+
+Wraps Graphula M9 `graphula descent` over `>= 2` coupled parameters, preserving `scope_label` verbatim (explicitly marking directional search as not a global optimum over `> 2` parameters) and attaching `leakage_check`.
+
+### Output Schema: `graphula.ml.why/v1` (`why --json`) & Standalone `viz` HTML/SVG
+
+- `why` unifies exact `graphula explain`, `rank-axes` (including `pruned_zero_influence_axes`), optional nearest 1D `flip`, and optional 1D noise-box `uncertainty` into one verdict card.
+- `viz` renders a single-file, zero-JavaScript, zero-CDN HTML/SVG report with `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">`, automatic light/dark theming, SVG axis sensitivity bars, SVG 1D regime sweep, optional SVG 2D pairwise interaction grid, and accessible HTML tables.
+
+### Zero-Dependency MCP Server (`graphula-ml mcp`)
+
+Newline-delimited JSON-RPC 2.0 over stdio implementing MCP protocol `2025-11-25` with a strict `2 MiB` frame limit and 8 read-only tools: `ml.audit_reward`, `ml.why`, `ml.calibrate`, `ml.calibrate_multi`, `ml.uncertainty`, `ml.conformal`, `ml.audit_ensemble`, and `ml.trial_gate`.
