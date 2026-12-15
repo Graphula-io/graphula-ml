@@ -340,6 +340,18 @@ func TestEndToEndSDK(t *testing.T) {
 	if confRep.LeakageCheck == nil || confRep.LeakageCheck.Status != "clean" {
 		t.Fatalf("expected clean leakage check, got %+v", confRep.LeakageCheck)
 	}
+	if confRep.CalibrationUnresolved != 1 || confRep.CalibrationOutsideScope != 1 || confRep.ScoreNode != "reward_score" {
+		t.Fatalf("expected epistemic conformal metadata, got %+v", confRep)
+	}
+	if _, err := c.ImportGrove(ctx, groveFixture, GroveImportOptions{ScaleDecimals: -1}); err == nil {
+		t.Fatalf("expected error for negative ScaleDecimals")
+	}
+	if _, err := c.CalibrateMulti(ctx, rubricFixture, calibFixture, []string{"weight_correctness", "pass_threshold"}, "verdict", "pass", CalibrateMultiOptions{Restarts: -1}); err == nil {
+		t.Fatalf("expected error for negative Restarts")
+	}
+	if _, err := c.Viz(ctx, riskEns, VizOptions{Output: "verdict", AxisX: "anomaly_score"}); err == nil {
+		t.Fatalf("expected error for partial AxisX without AxisY")
+	}
 	if _, err := c.Conformal(ctx, rubricFixture, calibFixture, ConformalOptions{
 		ScoreNode:     "reward_score",
 		NegativeClass: "fail",

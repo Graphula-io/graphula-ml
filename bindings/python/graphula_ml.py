@@ -394,7 +394,6 @@ class GraphulaMLClient:
         params: Mapping[str, str] | None = None,
         circumstances: Mapping[str, str] | None = None,
         strict_missing: bool = False,
-        fail_on_overlap: bool = False,
     ) -> dict[str, Any]:
         has_dist = dist is not None
         has_1d = any(v is not None for v in (axis, at, radius))
@@ -691,6 +690,8 @@ class GraphulaMLClient:
             args.extend(["--circumstance", f"{k}={circumstances[k]}"])  # type: ignore[index]
         if axis:
             args.extend(["--axis", axis])
+        if (axis_x is None) != (axis_y is None):
+            raise ValueError("viz requires both axis_x and axis_y together")
         if axis_x and axis_y:
             args.extend(["--axis-x", axis_x, "--axis-y", axis_y])
         if strict_missing:
@@ -707,13 +708,50 @@ def export_gbdt_ensemble(
     base: Sequence[Any] = ("0",),
     objective: str = "binary",
     classes: Sequence[str] | None = ("negative", "positive"),
+    class_indices: Sequence[int] | None = None,
     ensemble_id: str = "gbdt-ensemble",
     learning_rate: Any = 1,
     scale_decimals: int = 6,
 ) -> dict[str, Any]:
     """Exports a sequence of duck-typed sklearn-style trees (`tree_`) into exact `graphula.ml.ensemble/v1`."""
+    if not isinstance(scale_decimals, int) or isinstance(scale_decimals, bool) or not (1 <= scale_decimals <= 9):
+        raise ValueError(f"scale_decimals must be an integer in 1..=9, got {scale_decimals!r}")
+    if not trees:
+        raise ValueError("export_gbdt_ensemble requires at least one tree")
+    if objective not in ("binary", "multiclass", "regression"):
+        raise ValueError(f"unsupported objective {objective!r}")
+    if isinstance(learning_rate, float) and not math.isfinite(learning_rate):
+        raise ValueError(f"learning_rate must be finite, got {learning_rate!r}")
     lr = Decimal(str(learning_rate))
+    if not lr.is_finite():
+        raise ValueError(f"learning_rate must be finite, got {learning_rate!r}")
     quant = Decimal(10) ** (-scale_decimals)
+
+    if objective == "multiclass":
+        if not classes or len(classes) < 2:
+            raise ValueError("multiclass ensemble requires at least 2 classes")
+        num_channels = len(classes)
+    else:
+        num_channels = 1
+
+    if class_indices is not None:
+        if len(class_indices) != len(trees):
+            raise ValueError(
+                f"len(class_indices) ({len(class_indices)}) != len(trees) ({len(trees)})"
+            )
+        resolved_class_indices = [int(ci) for ci in class_indices]
+        for ci in resolved_class_indices:
+            if ci < 0 or ci >= num_channels:
+                raise ValueError(f"class_index {ci} out of range [0, {num_channels})")
+    elif objective == "multiclass":
+        if len(trees) % num_channels != 0:
+            raise ValueError(
+                f"multiclass tree count ({len(trees)}) must be a multiple of len(classes) ({num_channels}) unless class_indices is supplied"
+            )
+        resolved_class_indices = [i % num_channels for i in range(len(trees))]
+    else:
+        resolved_class_indices = [0] * len(trees)
+
     features_spec = []
     for name in feature_names:
         _validate_kv_key("feature", name)
@@ -735,23 +773,55 @@ def export_gbdt_ensemble(
         fi = t.feature
         th = t.threshold
         vals = t.value
+        n_nodes = len(cl)
+        if n_nodes == 0:
+            raise ValueError(f"tree {ti} has zero nodes")
         nodes: list[dict[str, Any]] = []
 
-        def emit(orig_id: int) -> int:
+        def emit(orig_id: int, depth: int, ancestors: frozenset[int]) -> int:
+            if depth > MAX_TREE_DEPTH:
+                raise ValueError(f"tree {ti} exceeds maximum supported depth {MAX_TREE_DEPTH}")
+            if orig_id < 0 or orig_id >= n_nodes:
+                raise ValueError(f"tree {ti} node index {orig_id} out of range [0, {n_nodes})")
+            if orig_id in ancestors:
+                raise ValueError(f"cycle detected in tree {ti} at node {orig_id}")
             my_idx = len(nodes)
             nodes.append({})
             left_orig = int(cl[orig_id])
             right_orig = int(cr[orig_id])
             if left_orig == -1 and right_orig == -1:
                 row = _extract_leaf_row(vals[orig_id])
-                leaf_dec = (Decimal(repr(float(row[0]))) * lr).quantize(quant)
+                lv_f = float(row[0])
+                if not math.isfinite(lv_f):
+                    raise ValueError(f"tree {ti} leaf {orig_id} has non-finite value {lv_f!r}")
+                leaf_dec = (Decimal(repr(lv_f)) * lr).quantize(quant)
                 nodes[my_idx] = {"leaf": True, "value": _format_decimal_exact(leaf_dec)}
             else:
-                l_idx = emit(left_orig)
-                r_idx = emit(right_orig)
-                t_dec = Decimal(repr(float(th[orig_id]))).quantize(quant)
+                if (
+                    left_orig < 0
+                    or left_orig >= n_nodes
+                    or right_orig < 0
+                    or right_orig >= n_nodes
+                ):
+                    raise ValueError(
+                        f"tree {ti} internal node {orig_id} has invalid child indices ({left_orig}, {right_orig})"
+                    )
+                f_idx = int(fi[orig_id])
+                if f_idx < 0 or f_idx >= len(feature_names):
+                    raise ValueError(
+                        f"tree {ti} node {orig_id} references out-of-range feature index {f_idx}"
+                    )
+                th_f = float(th[orig_id])
+                if not math.isfinite(th_f):
+                    raise ValueError(
+                        f"tree {ti} node {orig_id} has non-finite threshold {th_f!r}"
+                    )
+                next_anc = ancestors | {orig_id}
+                l_idx = emit(left_orig, depth + 1, next_anc)
+                r_idx = emit(right_orig, depth + 1, next_anc)
+                t_dec = Decimal(repr(th_f)).quantize(quant)
                 nodes[my_idx] = {
-                    "feature": str(feature_names[int(fi[orig_id])]),
+                    "feature": str(feature_names[f_idx]),
                     "cmp": "<=",
                     "threshold": _format_decimal_exact(t_dec),
                     "left": l_idx,
@@ -760,8 +830,10 @@ def export_gbdt_ensemble(
                 }
             return my_idx
 
-        emit(0)
-        out_trees.append({"id": f"tree_{ti}", "class_index": 0, "nodes": nodes})
+        emit(0, 0, frozenset())
+        out_trees.append(
+            {"id": f"tree_{ti}", "class_index": resolved_class_indices[ti], "nodes": nodes}
+        )
 
     spec: dict[str, Any] = {
         "schema": "graphula.ml.ensemble/v1",

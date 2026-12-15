@@ -366,6 +366,62 @@ class GraphulaMLPythonTest(unittest.TestCase):
         self.assertNotIn("<script", html)
         self.assertIn("<svg ", html)
 
+        # Partial axis_x without axis_y fails closed
+        with self.assertRaises(ValueError):
+            client.viz(risk_ensemble, output="verdict", axis_x="anomaly_score")
+
+    def test_export_gbdt_ensemble_rejects_cycles_half_leaves_and_maps_multiclass(self) -> None:
+        # Cycle fails closed with ValueError (not RecursionError)
+        cyclic = SimpleNamespace(
+            children_left=[1, 0],
+            children_right=[1, 0],
+            feature=[0, 0],
+            threshold=[1.0, 1.0],
+            value=[[[0.0]], [[0.0]]],
+        )
+        with self.assertRaises(ValueError):
+            export_gbdt_ensemble([cyclic], ["x"], {"x": (0, 10, 5)})
+
+        # Half-leaf fails closed (never negative-indexes Python lists)
+        half_leaf = SimpleNamespace(
+            children_left=[-1, -1],
+            children_right=[1, -1],
+            feature=[0, -2],
+            threshold=[1.0, -2.0],
+            value=[[[0.0]], [[1.0]]],
+        )
+        with self.assertRaises(ValueError):
+            export_gbdt_ensemble([half_leaf], ["x"], {"x": (0, 10, 5)})
+
+        # Non-finite leaf rejected fail-closed
+        nan_leaf = SimpleNamespace(
+            children_left=[-1],
+            children_right=[-1],
+            feature=[-2],
+            threshold=[-2.0],
+            value=[[[float("nan")]]],
+        )
+        with self.assertRaises(ValueError):
+            export_gbdt_ensemble([nan_leaf], ["x"], {"x": (0, 10, 5)})
+
+        # Multiclass assigns distinct class_index channels 0, 1, 2
+        stump = SimpleNamespace(
+            children_left=[-1],
+            children_right=[-1],
+            feature=[-2],
+            threshold=[-2.0],
+            value=[[[0.5]]],
+        )
+        mc = export_gbdt_ensemble(
+            [stump, stump, stump],
+            ["x"],
+            {"x": (0, 10, 5)},
+            base=("0", "0", "0"),
+            objective="multiclass",
+            classes=("a", "b", "c"),
+        )
+        self.assertEqual([t["class_index"] for t in mc["trees"]], [0, 1, 2])
+
 
 if __name__ == "__main__":
     unittest.main()

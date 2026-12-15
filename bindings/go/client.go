@@ -212,11 +212,18 @@ type ConformalOptions struct {
 type ConformalReport struct {
 	Schema                  string            `json:"schema"`
 	GraphID                 string            `json:"graph_id"`
+	SourceSchema            string            `json:"source_schema"`
 	Mode                    string            `json:"mode"`
 	AlphaExact              string            `json:"alpha_exact"`
 	PromisedCoverageExact   string            `json:"promised_coverage_exact"`
 	PromisedCoverageDecimal string            `json:"promised_coverage_decimal"`
 	MinRowsForFinite        int               `json:"min_rows_for_finite_threshold"`
+	ScoreNode               string            `json:"score_node"`
+	LabelNode               string            `json:"label_node"`
+	CalibrationTotalRows    int               `json:"calibration_total_rows"`
+	CalibrationUnresolved   int               `json:"calibration_unresolved"`
+	CalibrationOutsideScope int               `json:"calibration_outside_scope"`
+	CalibrationOtherLabels  int               `json:"calibration_other_labels"`
 	Thresholds              []json.RawMessage `json:"thresholds"`
 	LeakageCheck            *OverlapReport    `json:"leakage_check,omitempty"`
 	TestEvaluation          json.RawMessage   `json:"test_evaluation,omitempty"`
@@ -727,6 +734,9 @@ func (c *Client) ImportGrove(ctx context.Context, groveModelPath string, opts Gr
 	if opts.Title != "" {
 		args = append(args, "--title", opts.Title)
 	}
+	if opts.ScaleDecimals < 0 {
+		return nil, fmt.Errorf("scale_decimals must be >= 0, got %d", opts.ScaleDecimals)
+	}
 	if opts.ScaleDecimals > 0 {
 		args = append(args, "--scale-decimals", strconv.Itoa(opts.ScaleDecimals))
 	}
@@ -806,11 +816,17 @@ func (c *Client) CalibrateMulti(ctx context.Context, inputPath, rowsPath string,
 	if opts.Directions != "" {
 		args = append(args, "--directions", opts.Directions)
 	}
+	if opts.Restarts < 0 {
+		return nil, fmt.Errorf("restarts must be >= 0, got %d", opts.Restarts)
+	}
 	if opts.Restarts > 0 {
 		args = append(args, "--restarts", strconv.Itoa(opts.Restarts))
 	}
 	if opts.Seed > 0 {
 		args = append(args, "--seed", strconv.FormatUint(opts.Seed, 10))
+	}
+	if opts.MaxIters < 0 {
+		return nil, fmt.Errorf("max_iters must be >= 0, got %d", opts.MaxIters)
 	}
 	if opts.MaxIters > 0 {
 		args = append(args, "--max-iters", strconv.Itoa(opts.MaxIters))
@@ -937,6 +953,9 @@ func (c *Client) Viz(ctx context.Context, inputPath string, opts VizOptions) (st
 	}
 	if opts.Axis != "" {
 		args = append(args, "--axis", opts.Axis)
+	}
+	if (opts.AxisX != "") != (opts.AxisY != "") {
+		return "", fmt.Errorf("viz requires both AxisX and AxisY together")
 	}
 	if opts.AxisX != "" && opts.AxisY != "" {
 		args = append(args, "--axis-x", opts.AxisX, "--axis-y", opts.AxisY)
