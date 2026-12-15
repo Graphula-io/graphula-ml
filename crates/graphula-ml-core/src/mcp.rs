@@ -51,8 +51,21 @@ impl McpServer {
             }
             if raw_buf.len() > MAX_MCP_LINE_BYTES {
                 if !raw_buf.ends_with(b"\n") {
-                    let mut discard = Vec::new();
-                    let _ = buf_reader.read_until(b'\n', &mut discard);
+                    // Constant-memory drain until next newline or EOF (never allocate unbounded Vec)
+                    loop {
+                        let available = buf_reader
+                            .fill_buf()
+                            .map_err(|e| format!("MCP stdin drain error: {}", e))?;
+                        if available.is_empty() {
+                            break;
+                        }
+                        if let Some(pos) = available.iter().position(|&b| b == b'\n') {
+                            buf_reader.consume(pos + 1);
+                            break;
+                        }
+                        let len = available.len();
+                        buf_reader.consume(len);
+                    }
                 }
                 let err = jsonrpc_error(
                     JsonValue::Null,
@@ -114,12 +127,30 @@ impl McpServer {
             );
         };
         let id = rm.get("id").cloned();
+        match rm.get("jsonrpc").and_then(|v| v.as_str().ok()) {
+            Some("2.0") => {}
+            _ => {
+                return Some(
+                    jsonrpc_error(
+                        id.unwrap_or(JsonValue::Null),
+                        -32600,
+                        "JSON-RPC request must specify \"jsonrpc\": \"2.0\"",
+                    )
+                    .to_json_string(),
+                );
+            }
+        }
         let method = match rm.get("method").and_then(|v| v.as_str().ok()) {
-            Some(m) => m,
-            None => {
-                return id.map(|req_id| {
-                    jsonrpc_error(req_id, -32600, "missing string 'method'").to_json_string()
-                });
+            Some(m) if !m.trim().is_empty() => m,
+            _ => {
+                return Some(
+                    jsonrpc_error(
+                        id.unwrap_or(JsonValue::Null),
+                        -32600,
+                        "missing non-empty string 'method'",
+                    )
+                    .to_json_string(),
+                );
             }
         };
         if method.starts_with("notifications/") || id.is_none() {
@@ -312,13 +343,29 @@ impl McpServer {
         let params = opt_kv_map(args, "params")?;
         let circumstances = opt_kv_map(args, "circumstances")?;
         let strict_missing = opt_arg_bool(args, "strict_missing")?.unwrap_or(false);
-        let input = if let Some(dp) = opt_arg_str(args, "dist_path")? {
+        let dist_opt = opt_arg_str(args, "dist_path")?;
+        let has_2d = opt_arg_str(args, "axis_x")?.is_some()
+            || opt_arg_str(args, "at_x")?.is_some()
+            || opt_arg_str(args, "radius_x")?.is_some()
+            || opt_arg_str(args, "axis_y")?.is_some()
+            || opt_arg_str(args, "at_y")?.is_some()
+            || opt_arg_str(args, "radius_y")?.is_some();
+        let has_1d = opt_arg_str(args, "axis")?.is_some()
+            || opt_arg_str(args, "at")?.is_some()
+            || opt_arg_str(args, "radius")?.is_some();
+        let modes = usize::from(dist_opt.is_some()) + usize::from(has_2d) + usize::from(has_1d);
+        if modes != 1 {
+            return Err(
+                "ml.uncertainty requires exactly one mode: dist_path, 1D (axis/at/radius), or 2D (axis_x/at_x/radius_x/axis_y/at_y/radius_y)".to_string(),
+            );
+        }
+        let input = if let Some(dp) = dist_opt {
             UncertaintyInput::Histogram1D {
                 dist_path: PathBuf::from(dp),
             }
-        } else if let Some(ax) = opt_arg_str(args, "axis_x")? {
+        } else if has_2d {
             UncertaintyInput::Box2D {
-                axis_x: ax,
+                axis_x: req_arg_str(args, "axis_x")?.to_string(),
                 at_x: req_arg_str(args, "at_x")?.to_string(),
                 radius_x: req_arg_str(args, "radius_x")?.to_string(),
                 axis_y: req_arg_str(args, "axis_y")?.to_string(),
@@ -386,17 +433,7 @@ impl McpServer {
         let output = req_arg_str(args, "output")?.to_string();
         let mut invariants = Vec::new();
         for s in opt_str_list(args, "safety_invariants")? {
-            let (lhs, expected_verdict) = s
-                .split_once("=>")
-                .ok_or_else(|| format!("invalid safety invariant '{}'", s))?;
-            let (circumstance, value) = lhs
-                .split_once('=')
-                .ok_or_else(|| format!("invalid safety invariant '{}'", s))?;
-            invariants.push(SafetyInvariant {
-                circumstance: circumstance.trim().to_string(),
-                value: value.trim().to_string(),
-                expected_verdict: expected_verdict.trim().to_string(),
-            });
+            invariants.push(SafetyInvariant::parse(&s)?);
         }
         let opts = TrialGateOptions {
             output_node: output,
@@ -537,10 +574,9 @@ fn opt_arg_usize(args: &BTreeMap<String, JsonValue>, k: &str) -> Result<Option<u
             let n = v
                 .as_i128()
                 .map_err(|_| format!("argument '{}' must be an integer", k))?;
-            if n < 0 {
-                return Err(format!("argument '{}' must be >= 0", k));
-            }
-            Ok(Some(n as usize))
+            let u = usize::try_from(n)
+                .map_err(|_| format!("argument '{}' integer {} out of usize range", k, n))?;
+            Ok(Some(u))
         }
     }
 }
@@ -552,10 +588,9 @@ fn opt_arg_u64(args: &BTreeMap<String, JsonValue>, k: &str) -> Result<Option<u64
             let n = v
                 .as_i128()
                 .map_err(|_| format!("argument '{}' must be an integer", k))?;
-            if n < 0 {
-                return Err(format!("argument '{}' must be >= 0", k));
-            }
-            Ok(Some(n as u64))
+            let u = u64::try_from(n)
+                .map_err(|_| format!("argument '{}' integer {} out of u64 range", k, n))?;
+            Ok(Some(u))
         }
     }
 }
@@ -607,5 +642,96 @@ fn opt_kv_map(
             }
             Ok(out)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+
+    #[test]
+    fn mcp_serve_stdio_enforces_frame_limit_and_recovers() {
+        let server = McpServer::new(None);
+        let mut payload = vec![b'a'; MAX_MCP_LINE_BYTES + 4096];
+        payload.push(b'\n');
+        payload.extend_from_slice(b"{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"ping\"}\n");
+        let mut out = Vec::new();
+        server.serve_stdio(Cursor::new(payload), &mut out).unwrap();
+        let text = String::from_utf8(out).unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines.len(), 2);
+        let err_obj = parse_json(lines[0]).unwrap();
+        assert_eq!(
+            err_obj.as_obj().unwrap()["error"].as_obj().unwrap()["code"]
+                .as_i128()
+                .unwrap(),
+            -32600
+        );
+        let ping_obj = parse_json(lines[1]).unwrap();
+        assert_eq!(ping_obj.as_obj().unwrap()["id"].as_i128().unwrap(), 7);
+        assert!(ping_obj.as_obj().unwrap().contains_key("result"));
+    }
+
+    #[test]
+    fn mcp_enforces_jsonrpc_2_0_and_strict_tool_argument_guards() {
+        let server = McpServer::new(None);
+
+        // Missing method WITHOUT id must still emit -32600 with id: null (JSON-RPC 2.0 §5)
+        let r1 = parse_json(&server.handle_line(r#"{"jsonrpc":"2.0"}"#).unwrap()).unwrap();
+        assert_eq!(
+            r1.as_obj().unwrap()["error"].as_obj().unwrap()["code"]
+                .as_i128()
+                .unwrap(),
+            -32600
+        );
+        assert!(matches!(r1.as_obj().unwrap()["id"], JsonValue::Null));
+
+        // Non-2.0 jsonrpc version rejected fail-closed
+        let r2 = parse_json(
+            &server
+                .handle_line(r#"{"jsonrpc":"1.0","id":1,"method":"ping"}"#)
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            r2.as_obj().unwrap()["error"].as_obj().unwrap()["code"]
+                .as_i128()
+                .unwrap(),
+            -32600
+        );
+
+        // Conflicting uncertainty modes (dist_path + 1D axis) rejected fail-closed
+        let r3 = parse_json(
+            &server
+                .handle_line(
+                    r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"ml.uncertainty","arguments":{"spec_path":"x.json","output":"verdict","dist_path":"d.json","axis":"a","at":"1","radius":"1"}}}"#,
+                )
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(r3.as_obj().unwrap()["result"].as_obj().unwrap()["isError"]
+            .as_bool()
+            .unwrap());
+
+        // Malformed trial_gate safety invariant (empty expected verdict) rejected via SafetyInvariant::parse
+        let r4 = parse_json(
+            &server
+                .handle_line(
+                    r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"ml.trial_gate","arguments":{"incumbent_path":"a.json","candidate_path":"b.json","output":"verdict","safety_invariants":["safety_status=policy_violation=>"]}}}"#,
+                )
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(r4.as_obj().unwrap()["result"].as_obj().unwrap()["isError"]
+            .as_bool()
+            .unwrap());
+
+        // i128 >= 2^64 rejected by opt_arg_usize / opt_arg_u64
+        let big =
+            parse_json(r#"{"restarts":18446744073709551616,"seed":18446744073709551616}"#).unwrap();
+        let bm = big.as_obj().unwrap();
+        assert!(opt_arg_usize(bm, "restarts").is_err());
+        assert!(opt_arg_u64(bm, "seed").is_err());
     }
 }

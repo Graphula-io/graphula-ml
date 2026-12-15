@@ -59,6 +59,22 @@ pub fn explain_why(
         validate_key("circumstance", k)?;
     }
     let resolved = resolve_to_graphula_v1(input_path)?;
+    if let Some(ref rad) = opts.noise_radius {
+        validate_exact_scalar(rad).map_err(|e| format!("invalid --radius '{}': {}", rad, e))?;
+    }
+    if let Some(ref req_axis) = opts.flip_axis {
+        validate_key("axis", req_axis)?;
+        if !resolved
+            .declared_params
+            .iter()
+            .any(|(n, _, _)| n == req_axis)
+        {
+            return Err(format!(
+                "requested --axis '{}' is not a declared bounded parameter of {}",
+                req_axis, resolved.graph_id
+            ));
+        }
+    }
 
     // 1. Run `graphula explain` at the point
     let mut eargs = vec![
@@ -182,7 +198,6 @@ pub fn explain_why(
     // 4. Optional exact 1D noise-box uncertainty along `top_axis` when `--radius` is supplied
     let noise_uncertainty = if let (Some(ref axis), Some(ref rad)) = (&top_axis, &opts.noise_radius)
     {
-        validate_exact_scalar(rad).map_err(|e| format!("invalid --radius '{}': {}", rad, e))?;
         let at_val = resolve_axis_at_value(&resolved.path, axis, &opts.params)?;
         if let Some(at_s) = at_val {
             analyze_uncertainty(
@@ -308,6 +323,18 @@ pub fn render_viz_html(
         return Err("viz requires --output <node>".to_string());
     }
     let resolved = resolve_to_graphula_v1(input_path)?;
+    if opts.axis_x.is_some() != opts.axis_y.is_some() {
+        return Err("viz requires both --axis-x and --axis-y together".to_string());
+    }
+    if let Some(ref ax) = opts.sweep_axis {
+        validate_key("axis", ax)?;
+        if !resolved.declared_params.iter().any(|(n, _, _)| n == ax) {
+            return Err(format!(
+                "requested --axis '{}' is not a declared bounded parameter of {}",
+                ax, resolved.graph_id
+            ));
+        }
+    }
     let audit = audit_reward(
         graphula_bin,
         input_path,
@@ -718,12 +745,20 @@ fn render_1d_sweep_section(
         let label = if let Some(fo) = out_obj {
             let st = fo.get("status").and_then(|v| v.as_str().ok()).unwrap_or("");
             if st == "determined" {
-                fo.get("sym")
+                if let Some(s) = fo
+                    .get("sym")
+                    .or_else(|| fo.get("expr"))
                     .or_else(|| fo.get("expression"))
                     .or_else(|| fo.get("value"))
                     .and_then(|v| v.as_str().ok())
-                    .unwrap_or("determined")
-                    .to_string()
+                {
+                    s.to_string()
+                } else if let Some(tags) = fo.get("tags").and_then(|v| v.as_arr().ok()) {
+                    let parts: Vec<&str> = tags.iter().filter_map(|v| v.as_str().ok()).collect();
+                    format!("{{{}}}", parts.join(", "))
+                } else {
+                    "determined".to_string()
+                }
             } else {
                 format!("<{}>", st)
             }
@@ -900,7 +935,13 @@ fn render_pairwise_svg_section(pair: &JsonValue) -> String {
                 ay = esc(ay)
             ));
             let mut lx = 60.0f64;
+            let mut hidden_legend = 0usize;
             for (verdict_lbl, col) in &pmap {
+                let item_w = 34.0 + (verdict_lbl.len() as f64) * 7.2;
+                if lx + item_w > 790.0 {
+                    hidden_legend += 1;
+                    continue;
+                }
                 grid_svg.push_str(&format!(
                     r#"<rect x="{lx:.1}" y="268" width="12" height="12" rx="2" fill="{col}" opacity="0.85"/><text x="{tx:.1}" y="278" fill="currentColor" font-size="11" font-family="ui-monospace,monospace">{lbl}</text>"#,
                     lx = lx,
@@ -908,10 +949,35 @@ fn render_pairwise_svg_section(pair: &JsonValue) -> String {
                     tx = lx + 17.0,
                     lbl = esc(verdict_lbl)
                 ));
-                lx += 34.0 + (verdict_lbl.len() as f64) * 7.2;
+                lx += item_w;
+            }
+            if hidden_legend > 0 {
+                grid_svg.push_str(&format!(
+                    r#"<text x="{lx:.1}" y="278" fill="var(--muted)" font-size="11">+{more} more</text>"#,
+                    lx = lx.min(735.0),
+                    more = hidden_legend
+                ));
             }
             grid_svg.push_str("</svg>");
         }
+    } else if pm
+        .get("override_pruned")
+        .and_then(|v| v.as_bool().ok())
+        .unwrap_or(false)
+    {
+        let ov_v = pm
+            .get("override_verdict")
+            .and_then(|v| v.as_str().ok())
+            .unwrap_or("<pruned>");
+        grid_svg.push_str(&format!(
+            "<p><strong>2D grid pruned by hard override / scope guard:</strong> <code>{}</code></p>",
+            esc(ov_v)
+        ));
+    } else if cells > 4096 {
+        grid_svg.push_str(&format!(
+            "<p class=\"sub\">SVG heatmap omitted ({} cells exceeds 4096-cell visual cap; exact counts below).</p>",
+            cells
+        ));
     }
 
     let joint_str = if joint.is_empty() {

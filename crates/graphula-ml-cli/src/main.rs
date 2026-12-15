@@ -53,7 +53,7 @@ fn usage() {
                                    (--axis p --at v --radius r | --dist dist.json | --axis-x px --at-x vx --radius-x rx --axis-y py --at-y vy --radius-y ry)\n\
                                    [--param k=v]... [--circumstance k=v]... [--strict-missing] [--graphula-bin path] [--json]\n\
            graphula-ml why <spec.json> --output <node> [--param k=v]... [--circumstance k=v]... [--axis p] [--target expr] [--radius q] [--strict-missing] [--graphula-bin path] [--json]\n\
-           graphula-ml viz <spec.json> --output <node> --out <report.html> [--param k=v]... [--circumstance k=v]... [--axis p] [--axis-x px --axis-y py] [--strict-missing] [--graphula-bin path]\n\
+           graphula-ml viz <spec.json> --output <node> [--out <report.html>] [--param k=v]... [--circumstance k=v]... [--axis p] [--axis-x px --axis-y py] [--strict-missing] [--graphula-bin path]\n\
            graphula-ml trial-gate <incumbent.json> <candidate.json> --output <node>\n\
                                   [--safety-invariant circ=val=>verdict]... [--axis param] [--replay rows.jsonl] [--max-blast-radius q]\n\
                                   [--trials paired.jsonl] [--max-capital q] [--min-discordant N] [--alpha q] [--graphula-bin path] [--json]\n\
@@ -1187,6 +1187,9 @@ fn run(args: &[String]) -> Result<(), String> {
                     other => return Err(format!("unknown flag '{}'", other)),
                 }
                 i += 1;
+            }
+            if opts.axis_x.is_some() != opts.axis_y.is_some() {
+                return Err("viz requires both --axis-x and --axis-y together".to_string());
             }
             let bin = resolve_graphula_bin(bin_override.as_deref());
             let html = render_viz_html(&bin, input, &opts)?;

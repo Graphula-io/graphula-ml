@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
+use crate::exact::ExactRat;
 use crate::json::{jstr, obj, parse_json, JsonValue};
 
 pub const OVERLAP_SCHEMA_V1: &str = "graphula.ml.overlap/v1";
@@ -59,15 +60,56 @@ impl OverlapReport {
     }
 }
 
-/// Computes an order-independent 128-bit fingerprint of a JSONL row's semantic content
-/// (excluding transient `"id"` so renamed duplicates are still detected).
+/// Canonicalizes numeric scalar encodings inside `"params"` so equivalent exact scalars
+/// (`50`, `"50"`, `"50.0"`, `"100/2"`) produce the same canonical fingerprint.
+fn canonicalize_params_map(v: &JsonValue) -> JsonValue {
+    match v {
+        JsonValue::Object(pm) => {
+            let mut out = BTreeMap::new();
+            for (k, pv) in pm {
+                let canon_v = match pv {
+                    JsonValue::Int(n) => JsonValue::Str(ExactRat::from_int(*n).to_exact_string()),
+                    JsonValue::Str(s) => match ExactRat::parse_exact(s) {
+                        Ok(r) => JsonValue::Str(r.to_exact_string()),
+                        Err(_) => JsonValue::Str(s.clone()),
+                    },
+                    other => other.clone(),
+                };
+                out.insert(k.clone(), canon_v);
+            }
+            JsonValue::Object(out)
+        }
+        other => other.clone(),
+    }
+}
+
+/// Computes an order-independent 128-bit fingerprint of a JSONL row's feature+circumstance content
+/// (ignoring `"id"` and `"expected"`, normalizing empty `"params"`/`"circumstances"` maps, and
+/// canonicalizing equivalent exact scalar encodings in `"params"`).
 fn row_fingerprint_128(row: &JsonValue) -> (u64, u64) {
     let normalized = match row {
         JsonValue::Object(m) => {
             let mut stripped = BTreeMap::new();
             for (k, v) in m {
-                if k == "id" {
+                if k == "id" || k == "expected" {
                     continue;
+                }
+                if k == "params" {
+                    let cp = canonicalize_params_map(v);
+                    if let JsonValue::Object(ref om) = cp {
+                        if om.is_empty() {
+                            continue;
+                        }
+                    }
+                    stripped.insert(k.clone(), cp);
+                    continue;
+                }
+                if k == "circumstances" {
+                    if let JsonValue::Object(om) = v {
+                        if om.is_empty() {
+                            continue;
+                        }
+                    }
                 }
                 stripped.insert(k.clone(), v.clone());
             }
@@ -219,5 +261,38 @@ mod tests {
         let _ = fs::remove_file(&f_ref);
         let _ = fs::remove_file(&f_reordered);
         let _ = fs::remove_file(&f_disjoint);
+    }
+
+    #[test]
+    fn overlap_ignores_expected_and_normalizes_exact_scalars_and_empty_circumstances() {
+        let dir = std::env::temp_dir();
+        let pid = std::process::id();
+        let f_a = write_exclusive_temp_with(
+            b"{\"id\":\"r1\",\"params\":{\"x\":50,\"y\":\"1/2\"},\"circumstances\":{},\"expected\":{\"verdict\":\"pass\"}}\n",
+            |k| dir.join(format!("gml_ov_norm_a_{}_{}.jsonl", pid, k)),
+        )
+        .unwrap();
+        let f_b = write_exclusive_temp_with(
+            b"{\"id\":\"r99\",\"params\":{\"x\":\"100/2\",\"y\":\"0.50\"},\"expected\":{\"verdict\":\"fail\"}}\n",
+            |k| dir.join(format!("gml_ov_norm_b_{}_{}.jsonl", pid, k)),
+        )
+        .unwrap();
+        let f_c =
+            write_exclusive_temp_with(b"{\"params\":{\"x\":\"50.0\",\"y\":\"2/4\"}}\n", |k| {
+                dir.join(format!("gml_ov_norm_c_{}_{}.jsonl", pid, k))
+            })
+            .unwrap();
+
+        let rep_ab = check_jsonl_overlap(&f_a, &f_b).unwrap();
+        assert_eq!(rep_ab.exact_overlap_count, 1);
+        assert!(rep_ab.same_dataset);
+
+        let rep_ac = check_jsonl_overlap(&f_a, &f_c).unwrap();
+        assert_eq!(rep_ac.exact_overlap_count, 1);
+        assert!(rep_ac.same_dataset);
+
+        let _ = fs::remove_file(&f_a);
+        let _ = fs::remove_file(&f_b);
+        let _ = fs::remove_file(&f_c);
     }
 }

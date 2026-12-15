@@ -77,20 +77,16 @@ pub fn exact_conformal_rank(n: usize, alpha: &ExactRat) -> Result<usize, String>
     prod.ceil_usize()
 }
 
-/// Minimum calibration rows required (per class in Mondrian `class` mode) for a finite threshold.
+/// Minimum calibration rows required (per class in Mondrian `class` mode) for a finite threshold:
+/// exact closed-form `ceil(1 / alpha) - 1` (equivalently smallest `n >= 1` with `ceil((n+1)*(1-alpha)) <= n`).
 pub fn conformal_min_rows(alpha: &ExactRat) -> Result<usize, String> {
     let one = ExactRat::one();
     if !alpha.is_positive() || alpha >= &one {
         return Err(format!("conformal alpha must lie in (0, 1), got {}", alpha));
     }
-    let mut n = 1usize;
-    while exact_conformal_rank(n, alpha)? > n {
-        n += 1;
-        if n > 1_000_000 {
-            return Err("alpha too small for finite conformal calibration".to_string());
-        }
-    }
-    Ok(n)
+    let inv = one.div(alpha)?;
+    let c = inv.ceil_usize()?;
+    Ok(c.saturating_sub(1).max(1))
 }
 
 fn fit_quantile(
@@ -439,6 +435,7 @@ pub fn run_conformal(
         let mut empty_sets = 0usize;
         let mut test_unresolved = 0usize;
         let mut test_oos = 0usize;
+        let mut test_other_labels = 0usize;
 
         for row in &test_rows {
             match row.status.as_str() {
@@ -466,21 +463,25 @@ pub fn run_conformal(
                     .map(|c| score >= c)
                     .unwrap_or(true);
 
-            total_det += 1;
             let is_neg = row.expected_label == opts.negative_class;
             let is_pos = row.expected_label == opts.positive_class;
             if is_neg {
+                total_det += 1;
                 neg_total += 1;
                 if in_neg {
                     neg_cov += 1;
                     covered_all += 1;
                 }
             } else if is_pos {
+                total_det += 1;
                 pos_total += 1;
                 if in_pos {
                     pos_cov += 1;
                     covered_all += 1;
                 }
+            } else {
+                test_other_labels += 1;
+                continue;
             }
 
             match (in_neg, in_pos) {
@@ -533,6 +534,7 @@ pub fn run_conformal(
             ("evaluated_determined", JsonValue::Int(total_det as i128)),
             ("unresolved", JsonValue::Int(test_unresolved as i128)),
             ("outside_scope", JsonValue::Int(test_oos as i128)),
+            ("other_labels", JsonValue::Int(test_other_labels as i128)),
             ("overall_coverage", ratio_summary(covered_all, total_det)),
             ("per_class_coverage", JsonValue::Object(class_cov)),
             ("singletons", JsonValue::Object(singletons)),

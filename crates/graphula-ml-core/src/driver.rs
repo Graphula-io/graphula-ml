@@ -152,8 +152,8 @@ pub fn resolve_graphula_bin(explicit: Option<&str>) -> String {
     "graphula".to_string()
 }
 
-/// Loads `graphula/v1`, `graphula.ml.tree/v1`, or `graphula.ml.rubric/v1` and returns
-/// a validated `graphula/v1` JSON path ready for the `graphula` CLI.
+/// Loads `graphula/v1`, `graphula.ml.tree/v1`, `graphula.ml.rubric/v1`, or
+/// `graphula.ml.ensemble/v1` and returns a validated `graphula/v1` JSON path ready for the `graphula` CLI.
 pub fn resolve_to_graphula_v1(input_path: &Path) -> Result<ResolvedGraph, String> {
     let raw = fs::read_to_string(input_path)
         .map_err(|e| format!("failed reading {}: {}", input_path.display(), e))?;
@@ -755,7 +755,15 @@ pub fn calibrate_scores_with_options(
     targs.push("--json".to_string());
 
     let leakage = if let Some(ref ho) = opts.held_out {
-        if rows_path.as_os_str() != "-" && ho.as_os_str() != "-" {
+        if rows_path.as_os_str() == "-" || ho.as_os_str() == "-" {
+            if opts.fail_on_overlap {
+                return Err(
+                    "--fail-on-overlap cannot be used when --input or --held-out is stdin ('-')"
+                        .to_string(),
+                );
+            }
+            None
+        } else {
             let rep = check_jsonl_overlap(rows_path, ho)?;
             if opts.fail_on_overlap && rep.has_overlap() {
                 return Err(format!(
@@ -766,8 +774,6 @@ pub fn calibrate_scores_with_options(
                 ));
             }
             Some(rep)
-        } else {
-            None
         }
     } else {
         None
@@ -809,7 +815,15 @@ pub fn calibrate_multi(
     validate_key("output", output_node)?;
 
     let leakage = if let Some(ref ho) = opts.held_out {
-        if rows_path.as_os_str() != "-" && ho.as_os_str() != "-" {
+        if rows_path.as_os_str() == "-" || ho.as_os_str() == "-" {
+            if opts.fail_on_overlap {
+                return Err(
+                    "--fail-on-overlap cannot be used when --input or --held-out is stdin ('-')"
+                        .to_string(),
+                );
+            }
+            None
+        } else {
             let rep = check_jsonl_overlap(rows_path, ho)?;
             if opts.fail_on_overlap && rep.has_overlap() {
                 return Err(format!(
@@ -820,8 +834,6 @@ pub fn calibrate_multi(
                 ));
             }
             Some(rep)
-        } else {
-            None
         }
     } else {
         None
