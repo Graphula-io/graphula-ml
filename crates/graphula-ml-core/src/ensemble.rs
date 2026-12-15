@@ -6,7 +6,7 @@
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::exact::ExactRat;
+use crate::exact::{ExactRat, ExactUint};
 use crate::json::{compare_exact_scalars, jstr, obj, JsonError, JsonValue};
 use crate::tree::GRAPHULA_SCHEMA_V1;
 
@@ -352,6 +352,12 @@ pub fn parse_ensemble_spec(val: &JsonValue) -> Result<EnsembleSpec, JsonError> {
     }
 
     let (circumstances, overrides) = parse_circumstances_and_overrides(m)?;
+    if objective == EnsembleObjective::Regression && overrides.iter().any(|o| !o.outside_scope) {
+        return Err(JsonError(
+            "regression ensemble only supports outside_scope overrides (no symbolic verdict node)"
+                .to_string(),
+        ));
+    }
 
     let trees_arr = m
         .get("trees")
@@ -382,15 +388,21 @@ pub fn parse_ensemble_spec(val: &JsonValue) -> Result<EnsembleSpec, JsonError> {
         if tid.trim().is_empty() || !tree_ids.insert(tid.clone()) {
             return Err(JsonError(format!("invalid or duplicate tree id '{}'", tid)));
         }
-        let class_index = tm
+        let class_index_i = tm
             .get("class_index")
             .map(|v| v.as_i128())
             .transpose()?
             .unwrap_or(0);
-        if class_index < 0 || (class_index as usize) >= num_score_channels {
+        let class_index = usize::try_from(class_index_i).map_err(|_| {
+            JsonError(format!(
+                "tree '{}' class_index {} out of range [0, {})",
+                tid, class_index_i, num_score_channels
+            ))
+        })?;
+        if class_index >= num_score_channels {
             return Err(JsonError(format!(
                 "tree '{}' class_index {} out of range [0, {})",
-                tid, class_index, num_score_channels
+                tid, class_index_i, num_score_channels
             )));
         }
         let nodes_arr = tm
@@ -459,12 +471,18 @@ pub fn parse_ensemble_spec(val: &JsonValue) -> Result<EnsembleSpec, JsonError> {
                         JsonError(format!("tree '{}' node {} missing 'right'", tid, ni))
                     })?
                     .as_i128()?;
-                if left_i < 0 || right_i < 0 {
-                    return Err(JsonError(format!(
-                        "tree '{}' node {} has negative child index",
-                        tid, ni
-                    )));
-                }
+                let left = usize::try_from(left_i).map_err(|_| {
+                    JsonError(format!(
+                        "tree '{}' node {} left child index {} out of range",
+                        tid, ni, left_i
+                    ))
+                })?;
+                let right = usize::try_from(right_i).map_err(|_| {
+                    JsonError(format!(
+                        "tree '{}' node {} right child index {} out of range",
+                        tid, ni, right_i
+                    ))
+                })?;
                 let default_left = nm
                     .get("default_left")
                     .map(|v| v.as_bool())
@@ -474,8 +492,8 @@ pub fn parse_ensemble_spec(val: &JsonValue) -> Result<EnsembleSpec, JsonError> {
                     feature,
                     cmp,
                     threshold,
-                    left: left_i as usize,
-                    right: right_i as usize,
+                    left,
+                    right,
                     default_left,
                 });
             }
@@ -483,7 +501,7 @@ pub fn parse_ensemble_spec(val: &JsonValue) -> Result<EnsembleSpec, JsonError> {
         validate_ensemble_tree(&tid, &nodes, &features, &feat_index)?;
         trees.push(EnsembleTree {
             id: tid,
-            class_index: class_index as usize,
+            class_index,
             nodes,
         });
     }
@@ -513,7 +531,21 @@ pub fn parse_ensemble_spec(val: &JsonValue) -> Result<EnsembleSpec, JsonError> {
                     if matches!(v, JsonValue::Null) {
                         None
                     } else {
-                        Some(v.as_i128().map(|n| n as u32))
+                        Some(v.as_i128().and_then(|n| {
+                            let d = u32::try_from(n).map_err(|_| {
+                                JsonError(format!(
+                                    "provenance.scale_decimals {} out of range 1..=9",
+                                    n
+                                ))
+                            })?;
+                            if !(1..=9).contains(&d) {
+                                return Err(JsonError(format!(
+                                    "provenance.scale_decimals {} out of range 1..=9",
+                                    d
+                                )));
+                            }
+                            Ok(d)
+                        }))
                     }
                 })
                 .transpose()?,
@@ -591,7 +623,12 @@ pub fn parse_circumstances_and_overrides(
                         name
                     )));
                 }
-                vset.insert(s.to_string());
+                if !vset.insert(s.to_string()) {
+                    return Err(JsonError(format!(
+                        "circumstance '{}' has duplicate value '{}'",
+                        name, s
+                    )));
+                }
                 values.push(s.to_string());
             }
             let default = req_str(cm, "default")?.to_string();
@@ -818,8 +855,10 @@ pub fn import_grove_model(
             num_feature
         )));
     }
-    let num_class_u = num_class as usize;
-    let num_feature_u = num_feature as usize;
+    let num_class_u = usize::try_from(num_class)
+        .map_err(|_| JsonError(format!("grove num_class {} out of range", num_class)))?;
+    let num_feature_u = usize::try_from(num_feature)
+        .map_err(|_| JsonError(format!("grove num_feature {} out of range", num_feature)))?;
 
     let base_arr = m
         .get("base")
@@ -1007,13 +1046,18 @@ pub fn import_grove_model(
                         Some(fv) => fv.as_i128()?,
                         None => 0,
                     };
-                    if f_idx < 0 || (f_idx as usize) >= num_feature_u {
+                    let f_u = usize::try_from(f_idx).map_err(|_| {
+                        JsonError(format!(
+                            "grove round {} class {} node {} feature {} out of range [0, {})",
+                            r_idx, c_idx, ni, f_idx, num_feature_u
+                        ))
+                    })?;
+                    if f_u >= num_feature_u {
                         return Err(JsonError(format!(
                             "grove round {} class {} node {} feature {} out of range [0, {})",
                             r_idx, c_idx, ni, f_idx, num_feature_u
                         )));
                     }
-                    let f_u = f_idx as usize;
                     let t_f64 = match nm.get("t") {
                         Some(tv) => json_to_finite_f64(tv, "split threshold 't'")?,
                         None => 0.0,
@@ -1044,12 +1088,18 @@ pub fn import_grove_model(
                             ))
                         })?
                         .as_i128()?;
-                    if left_i < 0 || right_i < 0 {
-                        return Err(JsonError(format!(
-                            "grove round {} class {} node {} has negative child link",
-                            r_idx, c_idx, ni
-                        )));
-                    }
+                    let left = usize::try_from(left_i).map_err(|_| {
+                        JsonError(format!(
+                            "grove round {} class {} node {} left link {} out of range",
+                            r_idx, c_idx, ni, left_i
+                        ))
+                    })?;
+                    let right = usize::try_from(right_i).map_err(|_| {
+                        JsonError(format!(
+                            "grove round {} class {} node {} right link {} out of range",
+                            r_idx, c_idx, ni, right_i
+                        ))
+                    })?;
                     let dl = nm
                         .get("dl")
                         .map(|v| v.as_bool())
@@ -1059,8 +1109,8 @@ pub fn import_grove_model(
                         feature: feature_names[f_u].clone(),
                         cmp: "<=".to_string(),
                         threshold: quantize_f64_to_decimal(t_f64, opts.scale_decimals)?,
-                        left: left_i as usize,
-                        right: right_i as usize,
+                        left,
+                        right,
                         default_left: dl,
                     });
                 }
@@ -1191,6 +1241,14 @@ pub fn import_grove_model(
         .clone()
         .unwrap_or_else(|| format!("Imported grove {} ensemble ({})", objective.as_str(), id));
 
+    if objective == EnsembleObjective::Regression && opts.overrides.iter().any(|o| !o.outside_scope)
+    {
+        return Err(JsonError(
+            "regression ensemble only supports outside_scope overrides (no symbolic verdict node)"
+                .to_string(),
+        ));
+    }
+
     // Exact provable worst-case quantization error bound per class:
     // base + rounds_arr.len() trees, each rounded to <= 1 / (2 * 10^scale_decimals)
     let summands = (1 + rounds_arr.len()) as u128;
@@ -1256,26 +1314,69 @@ fn json_to_finite_f64(val: &JsonValue, label: &str) -> Result<f64, JsonError> {
     Ok(f)
 }
 
-/// Quantizes a finite IEEE-754 `f64` onto a fixed `10^-decimals` decimal string
-/// using integer rounding, rejecting out-of-range magnitudes fail-closed.
+/// Exact IEEE-754 `f64` to fixed `10^-decimals` decimal string quantization using exact bit
+/// decomposition and single integer round-half-away-from-zero (`ExactUint`, zero `f64` scaling
+/// and zero double rounding). Guarantees `|q(v) - v| <= 1 / (2 * 10^decimals)` for every accepted
+/// finite input.
 pub fn quantize_f64_to_decimal(v: f64, decimals: u32) -> Result<String, JsonError> {
     if !v.is_finite() {
         return Err(JsonError("cannot quantize non-finite float".to_string()));
     }
-    let scale = 10f64.powi(decimals as i32);
-    let scaled = (v * scale).round();
-    if !scaled.is_finite() || scaled.abs() > 1e18 {
+    if decimals > 9 {
+        return Err(JsonError(format!(
+            "scale_decimals {} exceeds maximum 9",
+            decimals
+        )));
+    }
+    let bits = v.to_bits();
+    let neg = (bits >> 63) != 0;
+    let exp_bits = ((bits >> 52) & 0x7ff) as i32;
+    let frac_bits = bits & 0x000f_ffff_ffff_ffff;
+    if exp_bits == 0 && frac_bits == 0 {
+        return Ok("0".to_string());
+    }
+    let (mantissa, exp2) = if exp_bits == 0 {
+        (frac_bits, -1074i32)
+    } else {
+        ((1u64 << 52) | frac_bits, exp_bits - 1075)
+    };
+
+    // Fast magnitude bounds:
+    // - If exp2 > 8, normal mantissa >= 2^52 => |v| >= 2^60 > 10^18, always overflows.
+    // - If exp2 < -85, |v| * 10^9 < 2^53 * 2^-85 * 10^9 < 0.25 < 0.5, always rounds to 0.
+    if exp2 > 8 {
         return Err(JsonError(format!(
             "float '{}' overflows exact quantization range at 10^-{}",
             v, decimals
         )));
     }
-    let n = scaled as i128;
-    if n == 0 {
+    if exp2 < -85 {
         return Ok("0".to_string());
     }
-    let neg = n < 0;
-    let abs = n.unsigned_abs();
+
+    let scaled_num = ExactUint::from_u64(mantissa).mul(&ExactUint::pow10(decimals as usize));
+    let rounded = if exp2 >= 0 {
+        scaled_num.shl(exp2 as usize)
+    } else {
+        let shift = (-exp2) as usize;
+        // Exact round-half-away-from-zero: floor((scaled_num / 2^shift) + 1/2)
+        // = (scaled_num + 2^(shift - 1)) >> shift
+        scaled_num.add(&ExactUint::pow2(shift - 1)).shr(shift)
+    };
+
+    const MAX_QUANTIZED_UNITS: u128 = 1_000_000_000_000_000_000;
+    let abs = match rounded.to_u128() {
+        Some(u) if u <= MAX_QUANTIZED_UNITS => u,
+        _ => {
+            return Err(JsonError(format!(
+                "float '{}' overflows exact quantization range at 10^-{}",
+                v, decimals
+            )));
+        }
+    };
+    if abs == 0 {
+        return Ok("0".to_string());
+    }
     let pow10 = 10u128.pow(decimals);
     let whole = abs / pow10;
     let frac = abs % pow10;
@@ -1577,19 +1678,6 @@ pub fn compile_ensemble_to_graphula_v1(spec: &EnsembleSpec) -> JsonValue {
 
     for (c, terms) in channel_terms.into_iter().enumerate() {
         let summed = balanced_add(terms);
-        let guarded_missing = obj(vec![
-            ("op", jstr("when")),
-            ("label", jstr("features_missing")),
-            ("cond", missing_cond.clone()),
-            (
-                "then",
-                obj(vec![
-                    ("op", jstr("unresolved")),
-                    ("missing", jstr("ensemble input feature")),
-                ]),
-            ),
-            ("else", summed),
-        ]);
         let guarded_ranges = if let Some(ref rc) = range_oos_cond {
             obj(vec![
                 ("op", jstr("when")),
@@ -1602,12 +1690,25 @@ pub fn compile_ensemble_to_graphula_v1(spec: &EnsembleSpec) -> JsonValue {
                         ("boundary", jstr("feature outside training range")),
                     ]),
                 ),
-                ("else", guarded_missing),
+                ("else", summed),
             ])
         } else {
-            guarded_missing
+            summed
         };
-        let final_score = wrap_outside_scope_overrides(guarded_ranges, &spec.overrides);
+        let guarded_missing = obj(vec![
+            ("op", jstr("when")),
+            ("label", jstr("features_missing")),
+            ("cond", missing_cond.clone()),
+            (
+                "then",
+                obj(vec![
+                    ("op", jstr("unresolved")),
+                    ("missing", jstr("ensemble input feature")),
+                ]),
+            ),
+            ("else", guarded_ranges),
+        ]);
+        let final_score = wrap_outside_scope_overrides(guarded_missing, &spec.overrides);
         nodes.push(obj(vec![
             ("id", jstr(&score_node_ids[c])),
             (
@@ -1638,6 +1739,32 @@ pub fn compile_ensemble_to_graphula_v1(spec: &EnsembleSpec) -> JsonValue {
                 (
                     "then",
                     obj(vec![("op", jstr("sym")), ("value", jstr(&ov.verdict))]),
+                ),
+            ]));
+        }
+        // Epistemic & training-range guards run AFTER hard safety overrides so missing or
+        // out-of-range features can never bypass a hard circumstance override (e.g. blocklist).
+        cases.push(obj(vec![
+            ("name", jstr("verdict_features_missing")),
+            ("cond", missing_cond.clone()),
+            (
+                "then",
+                obj(vec![
+                    ("op", jstr("unresolved")),
+                    ("missing", jstr("ensemble input feature")),
+                ]),
+            ),
+        ]));
+        if let Some(ref rc) = range_oos_cond {
+            cases.push(obj(vec![
+                ("name", jstr("verdict_training_range_guard")),
+                ("cond", rc.clone()),
+                (
+                    "then",
+                    obj(vec![
+                        ("op", jstr("outside_scope")),
+                        ("boundary", jstr("feature outside training range")),
+                    ]),
                 ),
             ]));
         }
@@ -1736,24 +1863,7 @@ pub fn compile_ensemble_to_graphula_v1(spec: &EnsembleSpec) -> JsonValue {
             EnsembleObjective::Regression => unreachable!(),
         };
 
-        let guarded_ranges = if let Some(ref rc) = range_oos_cond {
-            obj(vec![
-                ("op", jstr("when")),
-                ("label", jstr("verdict_training_range_guard")),
-                ("cond", rc.clone()),
-                (
-                    "then",
-                    obj(vec![
-                        ("op", jstr("outside_scope")),
-                        ("boundary", jstr("feature outside training range")),
-                    ]),
-                ),
-                ("else", verdict_body),
-            ])
-        } else {
-            verdict_body
-        };
-        let final_verdict = wrap_outside_scope_overrides(guarded_ranges, &spec.overrides);
+        let final_verdict = wrap_outside_scope_overrides(verdict_body, &spec.overrides);
         nodes.push(obj(vec![
             ("id", jstr("verdict")),
             ("description", jstr("Exact ensemble classification verdict")),
@@ -1866,30 +1976,37 @@ pub fn eval_ensemble_exact(
     params: &BTreeMap<String, ExactRat>,
     circumstances: &BTreeMap<String, String>,
 ) -> Result<(Vec<ExactRat>, String), String> {
+    // Unified precedence matching compiled graphula/v1:
+    // 1. outside_scope circumstance overrides
+    // 2. hard non-outside_scope circumstance overrides (non-regression)
+    // 3. missing required feature -> <unresolved>
+    // 4. enforce_training_ranges -> <outside_scope>
+    // 5. additive tree scores + margin cut / argmax
     for ov in spec.overrides.iter().filter(|o| o.outside_scope) {
         if circumstances.get(&ov.circumstance).map(|s| s.as_str()) == Some(ov.value.as_str()) {
             return Ok((Vec::new(), "<outside_scope>".to_string()));
         }
     }
-    if spec.enforce_training_ranges {
-        for f in &spec.features {
-            if let Some(v) = params.get(&f.name) {
-                let lo = ExactRat::parse_exact(&f.min)?;
-                let hi = ExactRat::parse_exact(&f.max)?;
-                if v < &lo || v > &hi {
-                    return Ok((Vec::new(), "<outside_scope>".to_string()));
-                }
+    if spec.objective != EnsembleObjective::Regression {
+        for ov in spec.overrides.iter().filter(|o| !o.outside_scope) {
+            if circumstances.get(&ov.circumstance).map(|s| s.as_str()) == Some(ov.value.as_str()) {
+                return Ok((Vec::new(), ov.verdict.clone()));
             }
-        }
-    }
-    for ov in spec.overrides.iter().filter(|o| !o.outside_scope) {
-        if circumstances.get(&ov.circumstance).map(|s| s.as_str()) == Some(ov.value.as_str()) {
-            return Ok((Vec::new(), ov.verdict.clone()));
         }
     }
     for f in &spec.features {
         if !params.contains_key(&f.name) {
             return Ok((Vec::new(), "<unresolved>".to_string()));
+        }
+    }
+    if spec.enforce_training_ranges {
+        for f in &spec.features {
+            let v = &params[&f.name];
+            let lo = ExactRat::parse_exact(&f.min)?;
+            let hi = ExactRat::parse_exact(&f.max)?;
+            if v < &lo || v > &hi {
+                return Ok((Vec::new(), "<outside_scope>".to_string()));
+            }
         }
     }
 
@@ -1988,62 +2105,119 @@ pub fn audit_ensemble_pairwise(
         .ok_or_else(|| format!("axis_y '{}' is not a feature of {}", axis_y, spec.id))?;
 
     let mut circ_map = BTreeMap::new();
+    let mut circ_allowed: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     for c in &spec.circumstances {
         circ_map.insert(c.name.clone(), c.default.clone());
+        circ_allowed.insert(c.name.clone(), c.values.iter().cloned().collect());
     }
+    let mut missing_circs = BTreeSet::new();
     for (k, v) in fixed_circumstances {
-        circ_map.insert(k.clone(), v.clone());
-    }
-
-    // Check hard circumstance overrides first (proving override pruning across both axes!)
-    for ov in spec.overrides.iter().filter(|o| o.outside_scope) {
-        if circ_map.get(&ov.circumstance).map(|s| s.as_str()) == Some(ov.value.as_str()) {
-            return Ok(obj(vec![
-                ("schema", jstr(ENSEMBLE_AUDIT_SCHEMA_V1)),
-                ("graph_id", jstr(&spec.id)),
-                ("axis_x", jstr(axis_x)),
-                ("axis_y", jstr(axis_y)),
-                ("override_pruned", JsonValue::Bool(true)),
-                ("override_verdict", jstr("<outside_scope>")),
-                ("cell_count", JsonValue::Int(1)),
-                ("x_threshold_count", JsonValue::Int(0)),
-                ("y_threshold_count", JsonValue::Int(0)),
-                ("flip_edges", JsonValue::Int(0)),
-                ("joint_only_verdicts", JsonValue::Array(Vec::new())),
-                ("cheapest_2d_flip", JsonValue::Null),
-            ]));
+        let Some(allowed) = circ_allowed.get(k) else {
+            return Err(format!(
+                "unknown circumstance '{}' for ensemble {}",
+                k, spec.id
+            ));
+        };
+        if v == "missing" {
+            missing_circs.insert(k.clone());
+            circ_map.remove(k);
+        } else if !allowed.contains(v) {
+            return Err(format!(
+                "invalid value '{}' for circumstance '{}' on ensemble {}",
+                v, k, spec.id
+            ));
+        } else {
+            circ_map.insert(k.clone(), v.clone());
         }
     }
-    for ov in spec.overrides.iter().filter(|o| !o.outside_scope) {
+
+    let pruned_response = |verdict: &str| {
+        obj(vec![
+            ("schema", jstr(ENSEMBLE_AUDIT_SCHEMA_V1)),
+            ("graph_id", jstr(&spec.id)),
+            ("axis_x", jstr(axis_x)),
+            ("axis_y", jstr(axis_y)),
+            ("override_pruned", JsonValue::Bool(true)),
+            ("override_verdict", jstr(verdict)),
+            ("cell_count", JsonValue::Int(1)),
+            ("x_threshold_count", JsonValue::Int(0)),
+            ("y_threshold_count", JsonValue::Int(0)),
+            ("flip_edges", JsonValue::Int(0)),
+            ("joint_only_verdicts", JsonValue::Array(Vec::new())),
+            ("cheapest_2d_flip", JsonValue::Null),
+        ])
+    };
+
+    // Check overrides in exact compiled precedence order (handling missing override circumstances fail-closed)
+    for ov in spec.overrides.iter().filter(|o| o.outside_scope) {
+        if missing_circs.contains(&ov.circumstance) {
+            return Ok(pruned_response("<unresolved>"));
+        }
         if circ_map.get(&ov.circumstance).map(|s| s.as_str()) == Some(ov.value.as_str()) {
-            return Ok(obj(vec![
-                ("schema", jstr(ENSEMBLE_AUDIT_SCHEMA_V1)),
-                ("graph_id", jstr(&spec.id)),
-                ("axis_x", jstr(axis_x)),
-                ("axis_y", jstr(axis_y)),
-                ("override_pruned", JsonValue::Bool(true)),
-                ("override_verdict", jstr(&ov.verdict)),
-                ("cell_count", JsonValue::Int(1)),
-                ("x_threshold_count", JsonValue::Int(0)),
-                ("y_threshold_count", JsonValue::Int(0)),
-                ("flip_edges", JsonValue::Int(0)),
-                ("joint_only_verdicts", JsonValue::Array(Vec::new())),
-                ("cheapest_2d_flip", JsonValue::Null),
-            ]));
+            return Ok(pruned_response("<outside_scope>"));
+        }
+    }
+    if spec.objective != EnsembleObjective::Regression {
+        for ov in spec.overrides.iter().filter(|o| !o.outside_scope) {
+            if missing_circs.contains(&ov.circumstance) {
+                return Ok(pruned_response("<unresolved>"));
+            }
+            if circ_map.get(&ov.circumstance).map(|s| s.as_str()) == Some(ov.value.as_str()) {
+                return Ok(pruned_response(&ov.verdict));
+            }
         }
     }
 
     let mut param_vals = BTreeMap::new();
+    let mut feat_names = BTreeSet::new();
     for f in &spec.features {
         param_vals.insert(f.name.clone(), ExactRat::parse_exact(&f.default)?);
+        feat_names.insert(f.name.clone());
     }
     let mut margin_val = ExactRat::parse_exact(&spec.margin)?;
     for (k, v) in fixed_params {
-        let r = ExactRat::parse_exact(v)?;
         if k == "decision_margin" {
-            margin_val = r;
+            if spec.objective != EnsembleObjective::Binary {
+                return Err(format!(
+                    "parameter 'decision_margin' is only valid on binary ensembles (got {})",
+                    spec.objective.as_str()
+                ));
+            }
+            if v == "missing" {
+                return Ok(pruned_response("<unresolved>"));
+            }
+            margin_val = ExactRat::parse_exact(v)?;
+        } else if feat_names.contains(k) {
+            if v == "missing" {
+                if k == axis_x || k == axis_y {
+                    return Err(format!(
+                        "swept axis '{}' cannot be set to 'missing' in audit-ensemble",
+                        k
+                    ));
+                }
+                return Ok(pruned_response("<unresolved>"));
+            }
+            param_vals.insert(k.clone(), ExactRat::parse_exact(v)?);
         } else {
-            param_vals.insert(k.clone(), r);
+            return Err(format!(
+                "unknown parameter '{}' for ensemble {}",
+                k, spec.id
+            ));
+        }
+    }
+
+    // If enforce_training_ranges is enabled, check fixed non-axis features against declared ranges
+    if spec.enforce_training_ranges {
+        for f in &spec.features {
+            if f.name == axis_x || f.name == axis_y {
+                continue;
+            }
+            let v = &param_vals[&f.name];
+            let lo = ExactRat::parse_exact(&f.min)?;
+            let hi = ExactRat::parse_exact(&f.max)?;
+            if v < &lo || v > &hi {
+                return Ok(pruned_response("<outside_scope>"));
+            }
         }
     }
 
@@ -2053,6 +2227,18 @@ pub fn audit_ensemble_pairwise(
     let max_y = ExactRat::parse_exact(&fy.max)?;
     let nom_x = param_vals[axis_x].clone();
     let nom_y = param_vals[axis_y].clone();
+    if nom_x < min_x || nom_x > max_x {
+        return Err(format!(
+            "nominal value {} for axis_x '{}' is outside declared range [{}, {}]",
+            nom_x, axis_x, min_x, max_x
+        ));
+    }
+    if nom_y < min_y || nom_y > max_y {
+        return Err(format!(
+            "nominal value {} for axis_y '{}' is outside declared range [{}, {}]",
+            nom_y, axis_y, min_y, max_y
+        ));
+    }
 
     // 1. Collect active thresholds along axis_x and axis_y under fixed context (per-tree active pruning)
     let mut x_cuts = BTreeSet::new();
@@ -2139,8 +2325,18 @@ pub fn audit_ensemble_pairwise(
     }
 
     // 4. Classify every cell and locate nominal cell (ix0, iy0)
-    let nom_ix = locate_cell(&x_cells, &nom_x).unwrap_or(0);
-    let nom_iy = locate_cell(&y_cells, &nom_y).unwrap_or(0);
+    let nom_ix = locate_cell(&x_cells, &nom_x).ok_or_else(|| {
+        format!(
+            "nominal x={} outside partitioned domain for '{}'",
+            nom_x, axis_x
+        )
+    })?;
+    let nom_iy = locate_cell(&y_cells, &nom_y).ok_or_else(|| {
+        format!(
+            "nominal y={} outside partitioned domain for '{}'",
+            nom_y, axis_y
+        )
+    })?;
 
     let mut verdicts: Vec<String> = Vec::with_capacity(total_cells);
     let mut verdict_counts: BTreeMap<String, i128> = BTreeMap::new();
@@ -2206,43 +2402,85 @@ pub fn audit_ensemble_pairwise(
 
     let span_x = max_x.sub(&min_x);
     let span_y = max_y.sub(&min_y);
-    let mut best_flip: Option<(ExactRat, usize, usize, ExactRat, ExactRat, String)> = None;
+    let interval_inf_dist = |cell: &AxisCell, nom: &ExactRat| -> (ExactRat, bool, ExactRat) {
+        if nom < &cell.lo {
+            (cell.lo.sub(nom), !cell.is_point, cell.lo.clone())
+        } else if nom > &cell.hi {
+            (nom.sub(&cell.hi), !cell.is_point, cell.hi.clone())
+        } else {
+            (ExactRat::zero(), false, nom.clone())
+        }
+    };
+    #[allow(clippy::type_complexity)]
+    let mut best_flip: Option<(
+        ExactRat, // exact infimum normalized L1 cost
+        bool,     // boundary_open (true when optimal point is on an open cell boundary)
+        ExactRat, // witness normalized L1 cost (tie-breaker)
+        ExactRat, // x_boundary_at
+        ExactRat, // y_boundary_at
+        ExactRat, // x_witness (strictly inside cell)
+        ExactRat, // y_witness (strictly inside cell)
+        String,   // verdict
+    )> = None;
     for ix in 0..nx {
         for iy in 0..ny {
             let v = &verdicts[ix * ny + iy];
             if v == &nominal_verdict {
                 continue;
             }
-            let wx = x_cells[ix].witness.clone();
-            let wy = y_cells[iy].witness.clone();
-            let dx = wx.sub(&nom_x).abs();
-            let dy = wy.sub(&nom_y).abs();
+            let (dx_inf, open_x, bx) = interval_inf_dist(&x_cells[ix], &nom_x);
+            let (dy_inf, open_y, by) = interval_inf_dist(&y_cells[iy], &nom_y);
             let cx = if span_x.is_positive() {
-                dx.div(&span_x)?
+                dx_inf.div(&span_x)?
             } else {
-                dx
+                dx_inf
             };
             let cy = if span_y.is_positive() {
-                dy.div(&span_y)?
+                dy_inf.div(&span_y)?
             } else {
-                dy
+                dy_inf
             };
             let cost = cx.add(&cy);
+            let boundary_open = open_x || open_y;
+
+            let wx = x_cells[ix].witness.clone();
+            let wy = y_cells[iy].witness.clone();
+            let wdx = wx.sub(&nom_x).abs();
+            let wdy = wy.sub(&nom_y).abs();
+            let wcx = if span_x.is_positive() {
+                wdx.div(&span_x)?
+            } else {
+                wdx
+            };
+            let wcy = if span_y.is_positive() {
+                wdy.div(&span_y)?
+            } else {
+                wdy
+            };
+            let wcost = wcx.add(&wcy);
+
             let better = match &best_flip {
                 None => true,
-                Some((bc, _, _, _, _, _)) => cost < *bc,
+                Some((bc, bopen, bwcost, _, _, _, _, _)) => {
+                    cost < *bc
+                        || (cost == *bc && !boundary_open && *bopen)
+                        || (cost == *bc && boundary_open == *bopen && wcost < *bwcost)
+                }
             };
             if better {
-                best_flip = Some((cost, ix, iy, wx, wy, v.clone()));
+                best_flip = Some((cost, boundary_open, wcost, bx, by, wx, wy, v.clone()));
             }
         }
     }
 
     let cheapest_2d_flip = match best_flip {
-        Some((cost, _, _, wx, wy, v)) => obj(vec![
+        Some((cost, boundary_open, _, bx, by, wx, wy, v)) => obj(vec![
             ("verdict", jstr(v)),
+            ("x_boundary_at", jstr(bx.to_exact_string())),
+            ("y_boundary_at", jstr(by.to_exact_string())),
             ("x_witness", jstr(wx.to_exact_string())),
             ("y_witness", jstr(wy.to_exact_string())),
+            ("boundary_open", JsonValue::Bool(boundary_open)),
             ("normalized_l1_cost_exact", jstr(cost.to_exact_string())),
             (
                 "normalized_l1_cost_decimal",
@@ -2676,5 +2914,179 @@ mod tests {
         let joint = am["joint_only_verdicts"].as_arr().unwrap();
         assert_eq!(joint.len(), 1);
         assert_eq!(joint[0].as_str().unwrap(), "block");
+        // Exact infimum normalized L1 distance from (30, 30) to (60, 100] x (60, 100] is 30/100 + 30/100 = 3/5
+        let flip = am["cheapest_2d_flip"].as_obj().unwrap();
+        assert_eq!(flip["normalized_l1_cost_exact"].as_str().unwrap(), "3/5");
+        assert_eq!(flip["x_boundary_at"].as_str().unwrap(), "60");
+        assert_eq!(flip["y_boundary_at"].as_str().unwrap(), "60");
+        assert!(flip["boundary_open"].as_bool().unwrap());
+    }
+
+    #[test]
+    fn quantize_f64_satisfies_exact_half_ulp_bound_without_double_rounding() {
+        // Double-rounding edge case: v < 2.5e-6 must round to 2e-6 (NOT 3e-6!)
+        let v_tiny = 2.499_999_999_999_999_8e-6_f64;
+        assert_eq!(quantize_f64_to_decimal(v_tiny, 6).unwrap(), "0.000002");
+
+        // Large f64 near 1e11 where v * 1e6 exceeds 2^53 (f64 ULP >= 16):
+        let v_large = 100_000_000_000.0_f64.next_up();
+        // Exact value is 100000000000.0000152587890625 -> must round to .000015 (error 2.58e-7 < 5e-7)
+        assert_eq!(
+            quantize_f64_to_decimal(v_large, 6).unwrap(),
+            "100000000000.000015"
+        );
+
+        // Exact overflow rejected fail-closed
+        assert!(quantize_f64_to_decimal(1e13, 6).is_err());
+    }
+
+    #[test]
+    fn pairwise_audit_rejects_oob_nominal_unknown_keys_and_selects_true_infimum() {
+        // 2-sided flip: nom=50 in [0, 200], flips on [0, 20] (dist 30) and (51, 200] (dist 1, midpoint 125.5!).
+        let raw = r#"{
+            "schema": "graphula.ml.ensemble/v1",
+            "id": "two-sided-inf",
+            "objective": "binary",
+            "classes": ["allow", "block"],
+            "base": ["0"],
+            "margin": "0",
+            "features": [
+                {"name": "x", "min": "0", "max": "200", "default": "50"},
+                {"name": "y", "min": "0", "max": "10", "default": "5"}
+            ],
+            "circumstances": [
+                {"name": "policy", "values": ["none", "blocklist"], "default": "none"}
+            ],
+            "overrides": [
+                {"name": "blk", "circumstance": "policy", "value": "blocklist", "verdict": "block"}
+            ],
+            "trees": [
+                {"id": "t0", "class_index": 0, "nodes": [
+                    {"feature": "x", "cmp": "<=", "threshold": "20", "left": 1, "right": 2},
+                    {"leaf": true, "value": "1"},
+                    {"feature": "x", "cmp": "<=", "threshold": "51", "left": 3, "right": 4},
+                    {"leaf": true, "value": "-1"},
+                    {"leaf": true, "value": "1"}
+                ]}
+            ]
+        }"#;
+        let spec = parse_ensemble_spec(&parse_json(raw).unwrap()).unwrap();
+        let rep = audit_ensemble_pairwise(&spec, "x", "y", &[], &[]).unwrap();
+        let flip = rep.as_obj().unwrap()["cheapest_2d_flip"].as_obj().unwrap();
+        // Must pick (51, 200] at exact infimum cost 1/200, NOT [0, 20] at cost 30/200!
+        assert_eq!(flip["normalized_l1_cost_exact"].as_str().unwrap(), "1/200");
+        assert_eq!(flip["x_boundary_at"].as_str().unwrap(), "51");
+        assert!(flip["boundary_open"].as_bool().unwrap());
+
+        // Out-of-bounds nominal rejected fail-closed
+        assert!(audit_ensemble_pairwise(
+            &spec,
+            "x",
+            "y",
+            &[("x".to_string(), "250".to_string())],
+            &[]
+        )
+        .is_err());
+
+        // Unknown param / circumstance rejected fail-closed
+        assert!(audit_ensemble_pairwise(
+            &spec,
+            "x",
+            "y",
+            &[("nonexistent".to_string(), "1".to_string())],
+            &[]
+        )
+        .is_err());
+        assert!(audit_ensemble_pairwise(
+            &spec,
+            "x",
+            "y",
+            &[],
+            &[("policy".to_string(), "bogus".to_string())]
+        )
+        .is_err());
+
+        // Missing override circumstance returns override_pruned=<unresolved>
+        let miss = audit_ensemble_pairwise(
+            &spec,
+            "x",
+            "y",
+            &[],
+            &[("policy".to_string(), "missing".to_string())],
+        )
+        .unwrap();
+        assert_eq!(
+            miss.as_obj().unwrap()["override_verdict"].as_str().unwrap(),
+            "<unresolved>"
+        );
+    }
+
+    #[test]
+    fn parse_ensemble_rejects_i128_truncation_and_regression_verdict_override() {
+        // left = 2^64 + 1 must fail closed rather than truncating to 1
+        let trunc_child = parse_json(
+            r#"{
+                "schema": "graphula.ml.ensemble/v1",
+                "id": "trunc",
+                "objective": "binary",
+                "classes": ["a", "b"],
+                "base": ["0"],
+                "features": [{"name": "x", "min": "0", "max": "10", "default": "5"}],
+                "trees": [{"id": "t0", "class_index": 0, "nodes": [
+                    {"feature": "x", "cmp": "<=", "threshold": "5", "left": 18446744073709551617, "right": 2},
+                    {"leaf": true, "value": "0"},
+                    {"leaf": true, "value": "1"}
+                ]}]
+            }"#,
+        )
+        .unwrap();
+        assert!(parse_ensemble_spec(&trunc_child).is_err());
+
+        // class_index = 2^64 must fail closed rather than truncating to 0
+        let trunc_cls = parse_json(
+            r#"{
+                "schema": "graphula.ml.ensemble/v1",
+                "id": "trunc-c",
+                "objective": "binary",
+                "classes": ["a", "b"],
+                "base": ["0"],
+                "features": [{"name": "x", "min": "0", "max": "10", "default": "5"}],
+                "trees": [{"id": "t0", "class_index": 18446744073709551616, "nodes": [{"leaf": true, "value": "1"}]}]
+            }"#,
+        )
+        .unwrap();
+        assert!(parse_ensemble_spec(&trunc_cls).is_err());
+
+        // Negative provenance.scale_decimals rejected fail-closed
+        let neg_dec = parse_json(
+            r#"{
+                "schema": "graphula.ml.ensemble/v1",
+                "id": "neg-dec",
+                "objective": "binary",
+                "classes": ["a", "b"],
+                "base": ["0"],
+                "features": [{"name": "x", "min": "0", "max": "10", "default": "5"}],
+                "trees": [{"id": "t0", "class_index": 0, "nodes": [{"leaf": true, "value": "1"}]}],
+                "provenance": {"source_format": "native", "scale_decimals": -1}
+            }"#,
+        )
+        .unwrap();
+        assert!(parse_ensemble_spec(&neg_dec).is_err());
+
+        // Non-outside_scope override on regression rejected fail-closed
+        let reg_ov = parse_json(
+            r#"{
+                "schema": "graphula.ml.ensemble/v1",
+                "id": "reg-ov",
+                "objective": "regression",
+                "base": ["0"],
+                "features": [{"name": "x", "min": "0", "max": "10", "default": "5"}],
+                "circumstances": [{"name": "c", "values": ["a", "b"], "default": "a"}],
+                "overrides": [{"name": "o", "circumstance": "c", "value": "b", "verdict": "block"}],
+                "trees": [{"id": "t0", "class_index": 0, "nodes": [{"leaf": true, "value": "1"}]}]
+            }"#,
+        )
+        .unwrap();
+        assert!(parse_ensemble_spec(&reg_ov).is_err());
     }
 }
