@@ -1,12 +1,24 @@
 use std::fs;
 use std::path::PathBuf;
 
+use graphula_ml_core::conformal::{
+    run_conformal, ConformalMode, ConformalOptions, CONFORMAL_SCHEMA_V1,
+};
 use graphula_ml_core::driver::{
-    audit_reward, calibrate_scores, calibrate_scores_with_options, mine_boundary,
-    resolve_graphula_bin, write_exclusive_temp_with, CalibrateOptions, AUDIT_SCHEMA_V1,
-    BOUNDARY_SCHEMA_V1, CALIBRATE_SCHEMA_V1,
+    audit_reward, calibrate_multi, calibrate_scores, calibrate_scores_with_options, mine_boundary,
+    resolve_graphula_bin, write_exclusive_temp_with, CalibrateMultiOptions, CalibrateOptions,
+    AUDIT_SCHEMA_V1, BOUNDARY_SCHEMA_V1, CALIBRATE_MULTI_SCHEMA_V1, CALIBRATE_SCHEMA_V1,
+};
+use graphula_ml_core::ensemble::{
+    audit_ensemble_pairwise, compile_ensemble_to_graphula_v1, ensemble_to_json, import_grove_model,
+    parse_circumstances_and_overrides, parse_ensemble_spec, GroveImportOptions,
+    ENSEMBLE_AUDIT_SCHEMA_V1, ENSEMBLE_SCHEMA_V1,
 };
 use graphula_ml_core::json::{parse_json, validate_exact_scalar, JsonValue, MAX_JSON_DEPTH};
+use graphula_ml_core::mcp::{McpServer, MCP_PROTOCOL_VERSION};
+use graphula_ml_core::report::{
+    explain_why, render_viz_html, VizOptions, WhyOptions, WHY_SCHEMA_V1,
+};
 use graphula_ml_core::rubric::{compile_rubric_to_graphula_v1, parse_rubric_spec};
 use graphula_ml_core::tree::{compile_tree_to_graphula_v1, parse_tree_spec, MAX_TREE_DEPTH};
 use graphula_ml_core::trial_gate::{
@@ -1477,4 +1489,337 @@ fn blockers_outside_scope_2d_numeric_and_unbounded_safety_bypass() {
     );
 
     let _ = fs::remove_dir_all(&tmp_dir);
+}
+
+#[test]
+fn m2_ensemble_grove_import_override_pruning_and_pairwise_audit() {
+    let root = workspace_root();
+    let bin = find_graphula_bin();
+    let grove_path = root.join("fixtures/grove_risk_model.json");
+    let overrides_path = root.join("fixtures/grove_policy_overrides.json");
+    let risk_ensemble_path = root.join("fixtures/risk_ensemble.json");
+
+    // 1. Import authentic grove v2 binary model with hard overrides
+    let grove_val = parse_json(&fs::read_to_string(&grove_path).unwrap()).unwrap();
+    let ov_val = parse_json(&fs::read_to_string(&overrides_path).unwrap()).unwrap();
+    let (circs, ovs) = parse_circumstances_and_overrides(ov_val.as_obj().unwrap()).unwrap();
+    let spec = import_grove_model(
+        &grove_val,
+        &GroveImportOptions {
+            circumstances: circs,
+            overrides: ovs,
+            ..GroveImportOptions::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(spec.trees.len(), 12);
+    assert_eq!(spec.features.len(), 3);
+    let prov = spec.provenance.as_ref().unwrap();
+    assert_eq!(prov.max_score_error_bound.as_deref(), Some("13/2000000"));
+
+    // 2. Round-trip ensemble JSON -> parse -> compile -> validate & audit_reward under override
+    let ens_json = ensemble_to_json(&spec);
+    assert_eq!(
+        ens_json
+            .as_obj()
+            .unwrap()
+            .get("schema")
+            .unwrap()
+            .as_str()
+            .unwrap(),
+        ENSEMBLE_SCHEMA_V1
+    );
+    let reparsed = parse_ensemble_spec(&ens_json).unwrap();
+    let compiled = compile_ensemble_to_graphula_v1(&reparsed);
+    assert_eq!(
+        compiled
+            .as_obj()
+            .unwrap()
+            .get("schema")
+            .unwrap()
+            .as_str()
+            .unwrap(),
+        "graphula/v1"
+    );
+
+    let tmp_dir = std::env::temp_dir().join(format!("graphula-ml-m2-it-{}", std::process::id()));
+    let _ = fs::create_dir_all(&tmp_dir);
+    let ens_file = tmp_dir.join("grove_imported.json");
+    fs::write(&ens_file, ens_json.to_json_string()).unwrap();
+
+    let override_audit = audit_reward(
+        &bin,
+        &ens_file,
+        &[],
+        &[("policy_override".to_string(), "blocklist".to_string())],
+        &["verdict".to_string()],
+    )
+    .unwrap();
+    let oam = override_audit.as_obj().unwrap();
+    assert_eq!(oam.get("total_label_flips").unwrap().as_i128().unwrap(), 0);
+    assert_eq!(
+        oam.get("pruned_zero_influence_axes")
+            .unwrap()
+            .as_arr()
+            .unwrap()
+            .len(),
+        4
+    );
+
+    // 3. Pairwise 2D interaction audit detects joint-only block verdict
+    let re_val = parse_json(&fs::read_to_string(&risk_ensemble_path).unwrap()).unwrap();
+    let re_spec = parse_ensemble_spec(&re_val).unwrap();
+    let pairwise =
+        audit_ensemble_pairwise(&re_spec, "anomaly_score", "burst_count", &[], &[]).unwrap();
+    let pm = pairwise.as_obj().unwrap();
+    assert_eq!(
+        pm.get("schema").unwrap().as_str().unwrap(),
+        ENSEMBLE_AUDIT_SCHEMA_V1
+    );
+    let joint = pm.get("joint_only_verdicts").unwrap().as_arr().unwrap();
+    assert_eq!(joint.len(), 1);
+    assert_eq!(joint[0].as_str().unwrap(), "block");
+
+    // 4. Fail-closed: raw float rejected in graphula.ml.ensemble/v1
+    let bad_float_ens = parse_json(
+        r#"{
+            "schema": "graphula.ml.ensemble/v1",
+            "id": "bad",
+            "objective": "binary",
+            "classes": ["allow", "block"],
+            "base": [0.5],
+            "features": [{"name": "x", "min": "0", "max": "10", "default": "5"}],
+            "trees": [{"id": "t0", "class_index": 0, "nodes": [{"leaf": true, "value": "1"}]}]
+        }"#,
+    )
+    .unwrap();
+    assert!(parse_ensemble_spec(&bad_float_ens)
+        .unwrap_err()
+        .0
+        .contains("IEEE-754"));
+
+    let _ = fs::remove_dir_all(&tmp_dir);
+}
+
+#[test]
+fn m3_conformal_overlap_descent_why_viz_and_mcp() {
+    let root = workspace_root();
+    let bin = find_graphula_bin();
+    let rubric_path = root.join("fixtures/rlvr_code_reward.json");
+    let ensemble_path = root.join("fixtures/risk_ensemble.json");
+    let calib_path = root.join("fixtures/rlvr_conformal_calib.jsonl");
+    let test_path = root.join("fixtures/rlvr_conformal_test.jsonl");
+
+    // 1. Exact Mondrian per-class conformal prediction with clean overlap guard
+    let conf = run_conformal(
+        &bin,
+        &rubric_path,
+        &calib_path,
+        Some(&test_path),
+        &ConformalOptions {
+            score_node: "reward_score".to_string(),
+            label_node: "verdict".to_string(),
+            negative_class: "fail".to_string(),
+            positive_class: "pass".to_string(),
+            alpha: "1/10".to_string(),
+            mode: ConformalMode::Class,
+            strict_missing: false,
+            fail_on_overlap: true,
+        },
+    )
+    .unwrap();
+    let cm = conf.as_obj().unwrap();
+    assert_eq!(
+        cm.get("schema").unwrap().as_str().unwrap(),
+        CONFORMAL_SCHEMA_V1
+    );
+    assert_eq!(
+        cm.get("leakage_check")
+            .unwrap()
+            .as_obj()
+            .unwrap()
+            .get("status")
+            .unwrap()
+            .as_str()
+            .unwrap(),
+        "clean"
+    );
+    assert_eq!(
+        cm.get("calibration_unresolved").unwrap().as_i128().unwrap(),
+        1
+    );
+    assert_eq!(
+        cm.get("calibration_outside_scope")
+            .unwrap()
+            .as_i128()
+            .unwrap(),
+        1
+    );
+    let eval_m = cm.get("test_evaluation").unwrap().as_obj().unwrap();
+    let cov_m = eval_m.get("overall_coverage").unwrap().as_obj().unwrap();
+    assert_eq!(cov_m.get("covered").unwrap().as_i128().unwrap(), 20);
+    assert_eq!(cov_m.get("total").unwrap().as_i128().unwrap(), 20);
+    assert_eq!(cov_m.get("exact").unwrap().as_str().unwrap(), "1");
+
+    // 2. Leakage fail-closed when calib == test and fail_on_overlap is true
+    let leak_err = run_conformal(
+        &bin,
+        &rubric_path,
+        &calib_path,
+        Some(&calib_path),
+        &ConformalOptions {
+            score_node: "reward_score".to_string(),
+            label_node: "verdict".to_string(),
+            negative_class: "fail".to_string(),
+            positive_class: "pass".to_string(),
+            alpha: "1/10".to_string(),
+            mode: ConformalMode::Class,
+            strict_missing: false,
+            fail_on_overlap: true,
+        },
+    );
+    assert!(leak_err.is_err());
+    assert!(leak_err.unwrap_err().contains("data leakage detected"));
+
+    // 3. M9 calibrate-multi preserves scope_label and verifies clean held-out split
+    let multi = calibrate_multi(
+        &bin,
+        &rubric_path,
+        &calib_path,
+        &[
+            "weight_correctness".to_string(),
+            "pass_threshold".to_string(),
+        ],
+        "verdict",
+        "pass",
+        &CalibrateMultiOptions {
+            held_out: Some(test_path.clone()),
+            fail_on_overlap: true,
+            restarts: 2,
+            max_iters: 20,
+            ..CalibrateMultiOptions::default()
+        },
+    )
+    .unwrap();
+    let mm = multi.as_obj().unwrap();
+    assert_eq!(
+        mm.get("schema").unwrap().as_str().unwrap(),
+        CALIBRATE_MULTI_SCHEMA_V1
+    );
+    assert!(!mm.get("scope_label").unwrap().as_str().unwrap().is_empty());
+    assert_eq!(
+        mm.get("leakage_check")
+            .unwrap()
+            .as_obj()
+            .unwrap()
+            .get("status")
+            .unwrap()
+            .as_str()
+            .unwrap(),
+        "clean"
+    );
+
+    // 4. Unified `why` and zero-JS/CSP `viz`
+    let why = explain_why(
+        &bin,
+        &rubric_path,
+        &WhyOptions {
+            output: "verdict".to_string(),
+            target: Some("verdict == fail".to_string()),
+            noise_radius: Some("10".to_string()),
+            ..WhyOptions::default()
+        },
+    )
+    .unwrap();
+    let wm = why.as_obj().unwrap();
+    assert_eq!(wm.get("schema").unwrap().as_str().unwrap(), WHY_SCHEMA_V1);
+    assert_eq!(
+        wm.get("epistemic_status").unwrap().as_str().unwrap(),
+        "determined"
+    );
+
+    let html = render_viz_html(
+        &bin,
+        &ensemble_path,
+        &VizOptions {
+            output: "verdict".to_string(),
+            axis_x: Some("anomaly_score".to_string()),
+            axis_y: Some("burst_count".to_string()),
+            ..VizOptions::default()
+        },
+    )
+    .unwrap();
+    assert!(html.contains("default-src 'none'"));
+    assert!(!html.contains("<script"));
+    assert!(html.contains("<svg "));
+    assert!(html.contains("Joint-Only Verdicts"));
+    assert!(html.contains("<code>block</code>"));
+
+    // 5. Zero-dependency MCP JSON-RPC 2.0 server round-trip
+    let server = McpServer::new(Some(&bin));
+    let init_resp = parse_json(
+        &server
+            .handle_line(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#)
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        init_resp
+            .as_obj()
+            .unwrap()
+            .get("result")
+            .unwrap()
+            .as_obj()
+            .unwrap()
+            .get("protocolVersion")
+            .unwrap()
+            .as_str()
+            .unwrap(),
+        MCP_PROTOCOL_VERSION
+    );
+    let list_resp = parse_json(
+        &server
+            .handle_line(r#"{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}"#)
+            .unwrap(),
+    )
+    .unwrap();
+    let tools = list_resp
+        .as_obj()
+        .unwrap()
+        .get("result")
+        .unwrap()
+        .as_obj()
+        .unwrap()
+        .get("tools")
+        .unwrap()
+        .as_arr()
+        .unwrap();
+    assert_eq!(tools.len(), 8);
+
+    let call_req = format!(
+        r#"{{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{{"name":"ml.audit_ensemble","arguments":{{"spec_path":"{}","axis_x":"anomaly_score","axis_y":"burst_count"}}}}}}"#,
+        ensemble_path.to_string_lossy()
+    );
+    let call_resp = parse_json(&server.handle_line(&call_req).unwrap()).unwrap();
+    let structured = call_resp
+        .as_obj()
+        .unwrap()
+        .get("result")
+        .unwrap()
+        .as_obj()
+        .unwrap()
+        .get("structuredContent")
+        .unwrap()
+        .as_obj()
+        .unwrap();
+    assert_eq!(
+        structured
+            .get("joint_only_verdicts")
+            .unwrap()
+            .as_arr()
+            .unwrap()[0]
+            .as_str()
+            .unwrap(),
+        "block"
+    );
 }
