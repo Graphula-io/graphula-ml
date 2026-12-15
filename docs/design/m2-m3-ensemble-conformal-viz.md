@@ -57,8 +57,8 @@ Raw `netstar-labs/grove` `model.json` files (schema `version: 1 | 2`) contain IE
 
 ### 2.4 Compilation to `graphula/v1` (`compile-ensemble`)
 - Emits `domain: "ml-tree-ensemble"` with:
-  - `raw_score` (`binary`/`regression`) or `raw_score_<class>` (`multiclass`): guarded by `outside_scope` overrides (and optional training-range checks), then `param_missing` -> `unresolved`, then `add([base, tree_0, tree_1, ...])`.
-  - `verdict` (`binary`/`multiclass`): guarded by `outside_scope`, then hard circumstance overrides (`first_match`), then `raw_score >= decision_margin` (`binary`) or exact lowest-index tie-breaking `argmax` (`multiclass`).
+  - `raw_score` (`binary`/`regression`) or `raw_score_<channel_index>` (`multiclass`): guarded by `outside_scope` overrides, then `param_missing` -> `unresolved`, then optional training-range checks -> `outside_scope`, then balanced binary `add` over `[base, tree_0, tree_1, ...]`.
+  - `verdict` (`binary`/`multiclass`): guarded by `outside_scope` overrides, then hard non-`outside_scope` circumstance overrides (`first_match`), then `param_missing` -> `unresolved`, then optional training-range checks -> `outside_scope`, then `raw_score >= decision_margin` (`binary`) or exact lowest-index tie-breaking `argmax` (`multiclass`). Non-`outside_scope` overrides are rejected on `regression` ensembles fail-closed.
 - `resolve_to_graphula_v1` in `driver.rs` transparently resolves `graphula.ml.ensemble/v1`, so `audit-reward`, `mine-boundary`, `calibrate`, `uncertainty`, and `trial-gate` work seamlessly on compiled ensembles.
 
 ### 2.5 Exact Pairwise Interaction Audit (`audit-ensemble`)
@@ -73,16 +73,16 @@ Addressing Challenged Assumption A2 (`docs/DESIGN.md` §8): compiling a large mu
 ## 3. Milestone M3 — Conformal Guarantees, Leakage Guard, M9 Descent, `why`/`viz`, & MCP
 
 ### 3.1 Exact Arbitrary-Precision Mondrian Conformal Calibration (`conformal.rs`)
-- Command: `graphula-ml conformal <spec.json> --calib <calib.jsonl> --score-node <node> --classes <c0,c1,...> [--mode class|marginal] [--alpha 1/10] [--test <test.jsonl>] [--score-mode binary_margin|numeric_threshold]`
-- Uses `graphula batch` on `--calib` (and optional `--test`), computes exact rational nonconformity scores via `ExactRat` (zero floats!), computes exact rank `k = ceil((n + 1) * (1 - alpha))` purely in integer/rational arithmetic (eliminating `grove`'s `1e-12` float nudge!), enforces `ConformalMinRows(alpha)` per class (`all_included = true` when insufficient rows), and reports:
-  - Exact per-class thresholds `q_exact` / `q_decimal`
+- Command: `graphula-ml conformal <spec.json> --calib <calib.jsonl> --score-node <node> --negative <label> --positive <label> [--label-node verdict] [--mode class|marginal] [--alpha 1/10] [--test <test.jsonl>] [--strict-missing] [--fail-on-overlap]`
+- Uses `graphula batch` on `--calib` (and optional `--test`), computes exact rational nonconformity scores via `ExactRat` (zero floats!), computes exact rank `k = ceil((n + 1) * (1 - alpha))` purely in integer/rational arithmetic (eliminating `grove`'s `1e-12` float nudge!), enforces exact closed-form `conformal_min_rows(alpha) = ceil(1/alpha) - 1` per class (`all_included = true` when insufficient rows), and reports:
+  - Exact per-class thresholds `q_nonconformity_exact`, `score_cutoff_exact` / `score_cutoff_decimal`
   - Built-in `leakage_check` between `--calib` and `--test`
-  - On `--test`: exact per-class coverage ratios, singleton auto-clear counts & purity ratios, multi-class uncertain counts, empty-set counts, and epistemic `unresolved` / `outside_scope` counts (never coerced into covered sets!).
+  - On `--test`: exact per-class coverage ratios, singleton auto-clear counts & purity ratios, multi-class uncertain counts, empty-set counts, `other_labels`, and epistemic `unresolved` / `outside_scope` counts (never coerced into covered sets!).
 
 ### 3.2 Canonical Row-Hash Leakage Guard (`overlap.rs`)
-- Pure-Rust canonical JSON row normalizer + 128-bit double-FNV1a / SipHash-independent deterministic row fingerprint + bottom-256 sketch.
-- Automatically compares `--input` vs `--held-out` in `calibrate` and `calibrate-multi`, `--calib` vs `--test` in `conformal`, and `--replay` vs `--trials` in `trial-gate`.
-- Emits `"leakage_check": {"exact_overlap_count", "checked_rows", "same_dataset", "status": "clean"|"overlap_detected"}` (non-breaking warning by default so M1 fixtures remain valid; `--fail-on-overlap` turns any overlap into a hard error).
+- Pure-Rust canonical JSON row normalizer (stripping `"id"` and `"expected"`, omitting empty `"params"`/`"circumstances"`, and normalizing equivalent exact scalar encodings via `ExactRat`) + 128-bit dual FNV-1a/SplitMix64 row fingerprint.
+- Automatically compares `--input` vs `--held-out` in `calibrate` and `calibrate-multi`, and `--calib` vs `--test` in `conformal`.
+- Emits `"leakage_check": {"schema", "status", "reference_rows", "candidate_rows", "exact_overlap_count", "same_dataset", "reference_fingerprint", "candidate_fingerprint", "sample_overlapping_ids"}` (non-breaking warning by default so M1 fixtures remain valid; `--fail-on-overlap` turns any overlap or stdin `'-'` input into a hard error).
 
 ### 3.3 Multi-Parameter Calibration via Graphula M9 (`calibrate-multi`)
 - Command: `graphula-ml calibrate-multi <spec.json> --input <labeled.jsonl> --params <p1,p2,...> --output <node> --positive <label> [--restarts 3] [--seed 0] [--max-iters 50] [--min-margin q] [--held-out file.jsonl] [--fail-on-overlap] [--json]`
@@ -101,11 +101,11 @@ Addressing Challenged Assumption A2 (`docs/DESIGN.md` §8): compiling a large mu
 ### 3.5 Zero-Dependency MCP Stdio Server (`mcp.rs`)
 - Command: `graphula-ml mcp [--graphula-bin path]`
 - Protocol `2025-11-25`, 2 MiB line cap, zero external deps (matching `graphula-security mcp`).
-- Tools exposed: `ml.audit_reward`, `ml.why`, `ml.calibrate`, `ml.uncertainty`, `ml.conformal`, `ml.audit_ensemble`, `ml.trial_gate`.
+- Tools exposed (8 read-only tools): `ml.audit_reward`, `ml.why`, `ml.calibrate`, `ml.calibrate_multi`, `ml.uncertainty`, `ml.conformal`, `ml.audit_ensemble`, `ml.trial_gate`.
 
 ---
 
 ## 4. Acceptance Criteria
-- `hack/acceptance/m2.sh`: proves `import-grove` on a synthetic multi-tree `grove` model (validating quantization error bound, monotone preservation, float rejection on raw ensemble JSON), `compile-ensemble` validated by `graphula validate`, hard safety override pruning all numeric axes (`pruned_zero_influence`), `audit-ensemble` exact 2D pairwise interaction detection, and live differential agreement against `$GROVE_BIN` when available.
-- `hack/acceptance/m3.sh`: proves exact Mondrian conformal per-class coverage & `Overlap` leakage detection (`--fail-on-overlap` rejection), M9 `calibrate-multi` directional optimality over multi-parameter rubric, `why` unified card, zero-JS `viz` HTML/SVG output (verifying CSP & no `<script>`), and `graphula-ml mcp` JSON-RPC 2.0 `initialize` + `tools/list` + `tools/call` round-trip.
+- `hack/acceptance/m2.sh`: proves `import-grove` on a synthetic multi-tree `grove` model with `--overrides` and `--enforce-ranges` (validating quantization error bound, monotone preservation, positive-control + fail-closed monotone rejection, and float rejection on raw ensemble JSON), `compile-ensemble` validated by `graphula validate`, hard safety override holding under OOB features and pruning all numeric axes (`pruned_zero_influence`), and `audit-ensemble` exact 2D pairwise interaction detection (`joint_only_verdicts: ["block"]`, exact infimum L1 cost `11/20`).
+- `hack/acceptance/m3.sh`: proves exact Mondrian conformal per-class coverage & `Overlap` leakage detection (`--fail-on-overlap` fail-closed rejection with `data leakage detected`), M9 `calibrate-multi` directional optimality over multi-parameter rubric, `why` unified card, zero-JS `viz` HTML/SVG output (verifying CSP & no `<script>`), and `graphula-ml mcp` JSON-RPC 2.0 `initialize` + `tools/list` (8 tools) + `tools/call` round-trip.
 - Full Go (`CGO_ENABLED=0`) & Python SDK parity + `sh hack/ci.sh` 100% green.

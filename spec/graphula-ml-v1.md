@@ -219,17 +219,18 @@ Represents a bounded additive axis-aligned decision-tree ensemble (binary, multi
 | `trees` | array | yes | `1..=256` flat indexed trees (`<= 16384` total nodes, depth `<= 32`), each `{id, class_index, nodes}` |
 | `provenance` | object | no | Optional quantization audit record (`source_format`, `source_hash`, `scale_decimals`, `max_score_error_bound`, `tree_count`, `node_count`) |
 
-Compilation (`compile-ensemble`) emits each tree as its own `graphula/v1` DAG node (`tree_0`, …) and folds sums via a balanced binary `add` tree (`O(log T)` AST depth), exposing `raw_score` (or `score_<class>` for multiclass) and `verdict`.
+Compilation (`compile-ensemble`) emits each tree as its own `graphula/v1` DAG node (`tree_0`, …) and folds sums via a balanced binary `add` tree (`O(log T)` AST depth), exposing `raw_score` (or `raw_score_<channel_index>` for multiclass) and `verdict`. Epistemic precedence on `verdict` is strictly unified across compilation, direct evaluation, and pairwise auditing: (1) `outside_scope` circumstance overrides, (2) hard non-`outside_scope` circumstance overrides (non-regression; regression rejects non-`outside_scope` overrides fail-closed), (3) missing required feature (`unresolved`), (4) `enforce_training_ranges` (`outside_scope`), (5) margin cut / argmax.
 
 ### Explicit Quantization Boundary: `import-grove`
 
-`import-grove` converts Apache-2.0 `netstar-labs/grove` v1/v2 `model.json` exports (handling Go `omitempty` zero fields) into exact `graphula.ml.ensemble/v1` by uniformly quantizing thresholds and leaf values onto `10^-d` (`--scale-decimals`, default `6`). It enforces DAG single-parent topology and exact monotone constraints (`monotone: [-1|0|+1]`) fail-closed, and records the provable worst-case raw-score error bound `(1 + rounds) / (2 * 10^d)` in `provenance.max_score_error_bound`.
+`import-grove` converts Apache-2.0 `netstar-labs/grove` v1/v2 `model.json` exports (handling Go `omitempty` zero fields) into exact `graphula.ml.ensemble/v1` by uniformly quantizing thresholds and leaf values onto `10^-d` (`--scale-decimals`, default `6`) via exact IEEE-754 bit decoding and single integer round-half-away-from-zero (`ExactUint`, zero `f64` scaling/double-rounding). It enforces DAG single-parent topology and exact monotone constraints (`monotone: [-1|0|+1]`) fail-closed, preserves `default_left` metadata (while evaluating missing features to `unresolved` per §1.1), and records the exact worst-case raw-score error bound `(1 + rounds) / (2 * 10^d)` (for inputs following the same split path) in `provenance.max_score_error_bound`.
 
 ### Output Schema: `graphula.ml.ensemble_audit/v1` (`audit-ensemble --json`)
 
 Exact 2D pairwise interaction audit using per-tree active-split pruning and exact `ExactRat` 2D rectangle difference arrays + prefix sums (`MAX_PAIRWISE_GRID_CELLS = 250000`):
 
-- Reports `nx_cells`, `ny_cells`, `cell_count`, `flip_edges`, `verdict_counts`, `slice_x_verdicts`, `slice_y_verdicts`, `joint_only_verdicts` (verdicts reachable in 2D that neither 1D nominal slice can reach), and `cheapest_2d_flip` (exact minimal normalized L1 witness).
+- Validates nominal coordinates lie within `[min, max]` and rejects unknown parameter/circumstance keys fail-closed.
+- Reports `nx_cells`, `ny_cells`, `cell_count`, `flip_edges`, `verdict_counts`, `slice_x_verdicts`, `slice_y_verdicts`, `joint_only_verdicts` (verdicts reachable in 2D that neither 1D nominal slice can reach), and `cheapest_2d_flip` (exact interval-infimum normalized L1 cost, `x_boundary_at`, `y_boundary_at`, `boundary_open`, plus interior cell witness `x_witness`/`y_witness`).
 
 ---
 
@@ -237,7 +238,7 @@ Exact 2D pairwise interaction audit using per-tree active-split pruning and exac
 
 ### Canonical Leakage Guard (`leakage_check`)
 
-Attached automatically to `calibrate --held-out`, `calibrate-multi --held-out`, and `conformal --test`: computes order-independent canonical feature+circumstance JSONL row hashes (ignoring row `id` and `expected`) and flags exact overlaps (`status: "clean"` or `"overlap_detected"`). Passing `--fail-on-overlap` exits non-zero whenever `exact_overlap_count > 0`.
+Attached automatically to `calibrate --held-out`, `calibrate-multi --held-out`, and `conformal --test`: computes order-independent canonical feature+circumstance JSONL row hashes (ignoring row `id` and `expected`, omitting empty `params`/`circumstances` objects, and normalizing equivalent exact scalar encodings such as `50`, `"50"`, `"50.0"`, `"100/2"`) and flags exact overlaps (`status: "clean"` or `"overlap_detected"`). Passing `--fail-on-overlap` exits non-zero whenever `exact_overlap_count > 0` or when either input is stdin (`-`).
 
 ### Output Schema: `graphula.ml.conformal/v1` (`conformal --json`)
 

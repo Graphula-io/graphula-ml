@@ -34,7 +34,7 @@ Instead of tuning post-model weights on a coarse grid or silently coercing missi
 <!-- markframe:block:prerelease-notice:start -->
 <p align="center">
   <a href="docs/user/limitations.md">
-    <picture><source media="(prefers-color-scheme: dark)" srcset="./assets/callout-prerelease-notice.svg"/><source media="(prefers-color-scheme: light)" srcset="./assets/callout-prerelease-notice-light.svg"/><img src="./assets/callout-prerelease-notice.svg" width="100%" alt="WARNING: Pre-release v0.1.0-alpha.0: M0 and M1 verified locally; M2 planned"/></picture>
+    <picture><source media="(prefers-color-scheme: dark)" srcset="./assets/callout-prerelease-notice.svg"/><source media="(prefers-color-scheme: light)" srcset="./assets/callout-prerelease-notice-light.svg"/><img src="./assets/callout-prerelease-notice.svg" width="100%" alt="WARNING: Pre-release v0.1.0-alpha.0: M0–M3 verified locally via sh hack/ci.sh"/></picture>
   </a>
 </p>
 <!-- markframe:block:prerelease-notice:end -->
