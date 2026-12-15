@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -287,5 +288,100 @@ func TestEndToEndSDK(t *testing.T) {
 	}
 	if _, err := c.TrialGate(ctx, rubricFixture, candFixture, TrialGateOptions{Output: "verdict", MinDiscordant: -1}); err == nil {
 		t.Fatalf("expected error on negative MinDiscordant")
+	}
+
+	// 14. M2: ImportGrove, CompileEnsemble, AuditEnsemble
+	groveFixture := filepath.Join(root, "fixtures/grove_risk_model.json")
+	ovFixture := filepath.Join(root, "fixtures/grove_policy_overrides.json")
+	imported, err := c.ImportGrove(ctx, groveFixture, GroveImportOptions{
+		ID:            "go-grove-risk",
+		ScaleDecimals: 6,
+		OverridesPath: ovFixture,
+	})
+	if err != nil {
+		t.Fatalf("ImportGrove failed: %v", err)
+	}
+	impPath := filepath.Join(t.TempDir(), "imported.json")
+	if err := os.WriteFile(impPath, imported, 0o600); err != nil {
+		t.Fatalf("write imported ensemble: %v", err)
+	}
+	compEns, err := c.CompileEnsemble(ctx, impPath)
+	if err != nil {
+		t.Fatalf("CompileEnsemble failed: %v", err)
+	}
+	if !strings.Contains(string(compEns), `"graphula/v1"`) {
+		t.Fatalf("expected compiled graphula/v1 JSON, got: %s", string(compEns))
+	}
+	riskEns := filepath.Join(root, "fixtures/risk_ensemble.json")
+	pairRep, err := c.AuditEnsemble(ctx, riskEns, "anomaly_score", "burst_count", nil, nil)
+	if err != nil {
+		t.Fatalf("AuditEnsemble failed: %v", err)
+	}
+	if len(pairRep.JointOnlyVerdicts) != 1 || pairRep.JointOnlyVerdicts[0] != "block" {
+		t.Fatalf("expected joint_only_verdicts=[block], got %+v", pairRep.JointOnlyVerdicts)
+	}
+
+	// 15. M3: Conformal, FailOnOverlap, CalibrateMulti, Why, Viz
+	calibFixture := filepath.Join(root, "fixtures/rlvr_conformal_calib.jsonl")
+	testFixture := filepath.Join(root, "fixtures/rlvr_conformal_test.jsonl")
+	confRep, err := c.Conformal(ctx, rubricFixture, calibFixture, ConformalOptions{
+		ScoreNode:     "reward_score",
+		LabelNode:     "verdict",
+		NegativeClass: "fail",
+		PositiveClass: "pass",
+		Alpha:         "1/10",
+		Mode:          "class",
+		TestPath:      testFixture,
+		FailOnOverlap: true,
+	})
+	if err != nil {
+		t.Fatalf("Conformal failed: %v", err)
+	}
+	if confRep.LeakageCheck == nil || confRep.LeakageCheck.Status != "clean" {
+		t.Fatalf("expected clean leakage check, got %+v", confRep.LeakageCheck)
+	}
+	if _, err := c.Conformal(ctx, rubricFixture, calibFixture, ConformalOptions{
+		ScoreNode:     "reward_score",
+		NegativeClass: "fail",
+		PositiveClass: "pass",
+		TestPath:      calibFixture,
+		FailOnOverlap: true,
+	}); err == nil {
+		t.Fatalf("expected Conformal FailOnOverlap error when test == calib")
+	}
+
+	multiRep, err := c.CalibrateMulti(ctx, rubricFixture, calibFixture, []string{"weight_correctness", "pass_threshold"}, "verdict", "pass", CalibrateMultiOptions{
+		Restarts:      2,
+		HeldOut:       testFixture,
+		FailOnOverlap: true,
+	})
+	if err != nil {
+		t.Fatalf("CalibrateMulti failed: %v", err)
+	}
+	if multiRep.Schema != "graphula.ml.calibrate_multi/v1" || !strings.Contains(multiRep.ScopeLabel, "not a global optimum") {
+		t.Fatalf("unexpected CalibrateMulti report: %+v", multiRep)
+	}
+
+	whyRep, err := c.Why(ctx, rubricFixture, WhyOptions{
+		Output: "verdict",
+		Target: "verdict == fail",
+	})
+	if err != nil {
+		t.Fatalf("Why failed: %v", err)
+	}
+	if whyRep.EpistemicStatus != "determined" {
+		t.Fatalf("unexpected Why status: %+v", whyRep)
+	}
+
+	html, err := c.Viz(ctx, riskEns, VizOptions{
+		Output: "verdict",
+		AxisX:  "anomaly_score",
+		AxisY:  "burst_count",
+	})
+	if err != nil {
+		t.Fatalf("Viz failed: %v", err)
+	}
+	if !strings.Contains(html, "<svg ") || strings.Contains(html, "<script") {
+		t.Fatalf("unexpected Viz HTML output")
 	}
 }

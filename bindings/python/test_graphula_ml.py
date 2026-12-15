@@ -10,7 +10,12 @@ import tempfile
 from types import SimpleNamespace
 import unittest
 
-from graphula_ml import GraphulaMLClient, _exact_scalar_str, export_sklearn_tree
+from graphula_ml import (
+    GraphulaMLClient,
+    _exact_scalar_str,
+    export_gbdt_ensemble,
+    export_sklearn_tree,
+)
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -253,6 +258,113 @@ class GraphulaMLPythonTest(unittest.TestCase):
             client.calibrate(rubric, rows, param="weight_correctness", output="verdict", positive="pass", folds=-2)
         with self.assertRaises(ValueError):
             client.trial_gate(rubric, cand, output="verdict", min_discordant=-1)
+
+    def test_m2_ensemble_and_m3_conformal_why_viz(self) -> None:
+        ml_bin, g_bin = _resolve_bins()
+        client = GraphulaMLClient(bin_path=ml_bin, graphula_bin=g_bin)
+        grove_model = REPO_ROOT / "fixtures/grove_risk_model.json"
+        grove_overrides = REPO_ROOT / "fixtures/grove_policy_overrides.json"
+        risk_ensemble = REPO_ROOT / "fixtures/risk_ensemble.json"
+        rubric = REPO_ROOT / "fixtures/rlvr_code_reward.json"
+        calib = REPO_ROOT / "fixtures/rlvr_conformal_calib.jsonl"
+        test_rows = REPO_ROOT / "fixtures/rlvr_conformal_test.jsonl"
+
+        # 1. Duck-typed sklearn GBDT export -> compile_ensemble
+        mock_stump = SimpleNamespace(
+            children_left=[1, -1, -1],
+            children_right=[2, -1, -1],
+            feature=[0, -2, -2],
+            threshold=[50.0, -2.0, -2.0],
+            value=[[[0.0]], [[-0.5]], [[0.75]]],
+        )
+        ens_spec = export_gbdt_ensemble(
+            [SimpleNamespace(tree_=mock_stump)],
+            feature_names=["risk_score"],
+            feature_bounds={"risk_score": (0, 100, 40)},
+            classes=("allow", "block"),
+            ensemble_id="py-mock-gbdt",
+        )
+        self.assertEqual(ens_spec["schema"], "graphula.ml.ensemble/v1")
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "py_ens.json"
+            p.write_text(json.dumps(ens_spec), encoding="utf-8")
+            compiled = client.compile_ensemble(p)
+            self.assertEqual(compiled["schema"], "graphula/v1")
+            self.assertEqual(compiled["id"], "py-mock-gbdt")
+
+        # 2. Import grove v2 model + compile + pairwise audit
+        imported = client.import_grove(grove_model, overrides_path=grove_overrides)
+        self.assertEqual(imported["schema"], "graphula.ml.ensemble/v1")
+        self.assertEqual(imported["provenance"]["max_score_error_bound"], "13/2000000")
+
+        pairwise = client.audit_ensemble(
+            risk_ensemble,
+            axis_x="anomaly_score",
+            axis_y="burst_count",
+        )
+        self.assertEqual(pairwise["schema"], "graphula.ml.ensemble_audit/v1")
+        self.assertEqual(pairwise["joint_only_verdicts"], ["block"])
+
+        # 3. Conformal prediction + fail_on_overlap guard
+        conf = client.conformal(
+            rubric,
+            calib,
+            score_node="reward_score",
+            negative_class="fail",
+            positive_class="pass",
+            alpha="1/10",
+            mode="class",
+            test_path=test_rows,
+            fail_on_overlap=True,
+        )
+        self.assertEqual(conf["schema"], "graphula.ml.conformal/v1")
+        self.assertEqual(conf["leakage_check"]["status"], "clean")
+        self.assertEqual(conf["test_evaluation"]["overall_coverage"]["exact"], "1")
+
+        with self.assertRaises(RuntimeError):
+            client.conformal(
+                rubric,
+                calib,
+                score_node="reward_score",
+                negative_class="fail",
+                positive_class="pass",
+                test_path=calib,
+                fail_on_overlap=True,
+            )
+
+        # 4. M9 calibrate_multi, why, and zero-JS viz
+        multi = client.calibrate_multi(
+            rubric,
+            calib,
+            params=["weight_correctness", "pass_threshold"],
+            output="verdict",
+            positive="pass",
+            restarts=2,
+            max_iters=20,
+            held_out=test_rows,
+            fail_on_overlap=True,
+        )
+        self.assertEqual(multi["schema"], "graphula.ml.calibrate_multi/v1")
+        self.assertTrue(multi["scope_label"])
+
+        why = client.why(
+            rubric,
+            output="verdict",
+            target="verdict == fail",
+            radius="10",
+        )
+        self.assertEqual(why["schema"], "graphula.ml.why/v1")
+        self.assertEqual(why["epistemic_status"], "determined")
+
+        html = client.viz(
+            risk_ensemble,
+            output="verdict",
+            axis_x="anomaly_score",
+            axis_y="burst_count",
+        )
+        self.assertIn("default-src 'none'", html)
+        self.assertNotIn("<script", html)
+        self.assertIn("<svg ", html)
 
 
 if __name__ == "__main__":
