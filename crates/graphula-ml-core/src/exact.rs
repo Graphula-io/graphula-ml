@@ -448,6 +448,41 @@ impl ExactRat {
         }
     }
 
+    pub fn abs(&self) -> Self {
+        Self {
+            neg: false,
+            num: self.num.clone(),
+            den: self.den.clone(),
+        }
+    }
+
+    pub fn from_u128_ratio(num: u128, den: u128) -> Result<Self, String> {
+        Self::from_parts(false, ExactUint::from_u128(num), ExactUint::from_u128(den))
+    }
+
+    /// Computes exact `ceil(self)` for a non-negative rational into `usize`.
+    pub fn ceil_usize(&self) -> Result<usize, String> {
+        if self.is_negative() {
+            return Err(format!(
+                "ceil_usize requires non-negative rational, got {}",
+                self
+            ));
+        }
+        if self.is_zero() {
+            return Ok(0);
+        }
+        let (q, r) = self.num.div_rem(&self.den);
+        let ceiled = if r.is_zero() {
+            q
+        } else {
+            q.add(&ExactUint::one())
+        };
+        ceiled
+            .to_decimal_string()
+            .parse::<usize>()
+            .map_err(|_| format!("ceil_usize overflow for {}", self))
+    }
+
     pub fn add(&self, other: &Self) -> Self {
         if self.is_zero() {
             return other.clone();

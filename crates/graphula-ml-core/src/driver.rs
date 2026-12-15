@@ -15,8 +15,10 @@ use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::ensemble::{compile_ensemble_to_graphula_v1, parse_ensemble_spec, ENSEMBLE_SCHEMA_V1};
 use crate::exact::ExactRat;
 use crate::json::{jstr, obj, parse_json, validate_exact_scalar, JsonValue};
+use crate::overlap::check_jsonl_overlap;
 use crate::rubric::{compile_rubric_to_graphula_v1, parse_rubric_spec, RUBRIC_SCHEMA_V1};
 use crate::tree::{
     compile_tree_to_graphula_v1, parse_tree_spec, GRAPHULA_SCHEMA_V1, TREE_SCHEMA_V1,
@@ -25,6 +27,7 @@ use crate::tree::{
 pub const AUDIT_SCHEMA_V1: &str = "graphula.ml.audit/v1";
 pub const BOUNDARY_SCHEMA_V1: &str = "graphula.ml.boundary/v1";
 pub const CALIBRATE_SCHEMA_V1: &str = "graphula.ml.calibrate/v1";
+pub const CALIBRATE_MULTI_SCHEMA_V1: &str = "graphula.ml.calibrate_multi/v1";
 
 static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -172,10 +175,15 @@ pub fn resolve_to_graphula_v1(input_path: &Path) -> Result<ResolvedGraph, String
             let spec = parse_rubric_spec(&val).map_err(|e| format!("rubric spec error: {}", e))?;
             (compile_rubric_to_graphula_v1(&spec), true)
         }
+        ENSEMBLE_SCHEMA_V1 => {
+            let spec =
+                parse_ensemble_spec(&val).map_err(|e| format!("ensemble spec error: {}", e))?;
+            (compile_ensemble_to_graphula_v1(&spec), true)
+        }
         other => {
             return Err(format!(
-                "unsupported input schema '{}'; expected {}, {}, or {}",
-                other, GRAPHULA_SCHEMA_V1, TREE_SCHEMA_V1, RUBRIC_SCHEMA_V1
+                "unsupported input schema '{}'; expected {}, {}, {}, or {}",
+                other, GRAPHULA_SCHEMA_V1, TREE_SCHEMA_V1, RUBRIC_SCHEMA_V1, ENSEMBLE_SCHEMA_V1
             ))
         }
     };
@@ -222,7 +230,10 @@ pub fn resolve_to_graphula_v1(input_path: &Path) -> Result<ResolvedGraph, String
                 .and_then(|v| v.as_str().ok())
             {
                 last_node_id = Some(id.to_string());
-                if matches!(id, "reward_score" | "verdict" | "prediction" | "leaf_id") {
+                if matches!(
+                    id,
+                    "reward_score" | "raw_score" | "verdict" | "prediction" | "leaf_id"
+                ) {
                     default_outputs.push(id.to_string());
                 }
             }
@@ -618,6 +629,37 @@ pub struct CalibrateOptions {
     pub min_precision: Option<String>,
     pub min_recall: Option<String>,
     pub strict_missing: bool,
+    pub fail_on_overlap: bool,
+}
+
+/// Options for multi-parameter calibration via Graphula M9 `descent`.
+#[derive(Debug, Clone)]
+pub struct CalibrateMultiOptions {
+    pub objective: String,
+    pub restarts: usize,
+    pub seed: u64,
+    pub max_iters: usize,
+    pub directions: String,
+    pub min_margin: Option<String>,
+    pub held_out: Option<PathBuf>,
+    pub strict_missing: bool,
+    pub fail_on_overlap: bool,
+}
+
+impl Default for CalibrateMultiOptions {
+    fn default() -> Self {
+        Self {
+            objective: "f1".to_string(),
+            restarts: 3,
+            seed: 0,
+            max_iters: 50,
+            directions: "coordinate+diagonal".to_string(),
+            min_margin: None,
+            held_out: None,
+            strict_missing: false,
+            fail_on_overlap: false,
+        }
+    }
 }
 
 /// Calibrates a model/rubric threshold or weight continuously over labeled JSONL via `graphula tune`.
@@ -712,6 +754,25 @@ pub fn calibrate_scores_with_options(
     }
     targs.push("--json".to_string());
 
+    let leakage = if let Some(ref ho) = opts.held_out {
+        if rows_path.as_os_str() != "-" && ho.as_os_str() != "-" {
+            let rep = check_jsonl_overlap(rows_path, ho)?;
+            if opts.fail_on_overlap && rep.has_overlap() {
+                return Err(format!(
+                    "data leakage detected: {} rows in held-out {} overlap training input {}",
+                    rep.exact_overlap_count,
+                    ho.display(),
+                    rows_path.display()
+                ));
+            }
+            Some(rep)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
     // Exit code 2 from `graphula tune` denotes no feasible interval while emitting valid JSON (`best: null`).
     let tune_json = run_graphula_json_with_codes(graphula_bin, &targs, &[0, 2])?;
     let stability = build_calibrate_stability(&tune_json);
@@ -720,7 +781,113 @@ pub fn calibrate_scores_with_options(
         ("graph_id", jstr(&resolved.graph_id)),
         ("source_schema", jstr(&resolved.source_schema)),
         ("stability", stability),
+        (
+            "leakage_check",
+            leakage.map(|l| l.to_json()).unwrap_or(JsonValue::Null),
+        ),
         ("tune", tune_json),
+    ]))
+}
+
+/// Jointly calibrates multiple coupled rubric/model parameters via Graphula M9 exact directional
+/// line-search descent (`graphula descent`), preserving `scope_label` and attaching `leakage_check`.
+pub fn calibrate_multi(
+    graphula_bin: &str,
+    input_path: &Path,
+    rows_path: &Path,
+    params: &[String],
+    output_node: &str,
+    positive_label: &str,
+    opts: &CalibrateMultiOptions,
+) -> Result<JsonValue, String> {
+    if params.len() < 2 {
+        return Err("calibrate-multi requires at least 2 parameters".to_string());
+    }
+    for p in params {
+        validate_key("param", p)?;
+    }
+    validate_key("output", output_node)?;
+
+    let leakage = if let Some(ref ho) = opts.held_out {
+        if rows_path.as_os_str() != "-" && ho.as_os_str() != "-" {
+            let rep = check_jsonl_overlap(rows_path, ho)?;
+            if opts.fail_on_overlap && rep.has_overlap() {
+                return Err(format!(
+                    "data leakage detected: {} rows in held-out {} overlap training input {}",
+                    rep.exact_overlap_count,
+                    ho.display(),
+                    rows_path.display()
+                ));
+            }
+            Some(rep)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    let resolved = resolve_to_graphula_v1(input_path)?;
+    let mut dargs = vec![
+        "descent".to_string(),
+        resolved.path.to_string_lossy().into_owned(),
+        "--input".to_string(),
+        rows_path.to_string_lossy().into_owned(),
+        "--params".to_string(),
+        params.join(","),
+        "--output".to_string(),
+        output_node.to_string(),
+        "--positive".to_string(),
+        positive_label.to_string(),
+        "--objective".to_string(),
+        opts.objective.clone(),
+        "--directions".to_string(),
+        opts.directions.clone(),
+        "--restarts".to_string(),
+        opts.restarts.to_string(),
+        "--seed".to_string(),
+        opts.seed.to_string(),
+        "--max-iters".to_string(),
+        opts.max_iters.to_string(),
+    ];
+    if let Some(ref mm) = opts.min_margin {
+        validate_exact_scalar(mm).map_err(|e| format!("invalid --min-margin '{}': {}", mm, e))?;
+        let r = ExactRat::parse_exact(mm)?;
+        if r.is_negative() {
+            return Err(format!("--min-margin must be >= 0, got '{}'", mm));
+        }
+        dargs.push("--min-margin".to_string());
+        dargs.push(mm.clone());
+    }
+    if let Some(ref ho) = opts.held_out {
+        dargs.push("--held-out".to_string());
+        dargs.push(ho.to_string_lossy().into_owned());
+    }
+    if opts.strict_missing {
+        dargs.push("--strict-missing".to_string());
+    }
+    dargs.push("--json".to_string());
+
+    let descent_json = run_graphula_json_with_codes(graphula_bin, &dargs, &[0, 2])?;
+    let scope_label = descent_json
+        .as_obj()
+        .ok()
+        .and_then(|m| m.get("scope_label"))
+        .and_then(|v| v.as_str().ok())
+        .unwrap_or(
+            "optimal along the searched directions (not a global optimum over >2 parameters)",
+        )
+        .to_string();
+    Ok(obj(vec![
+        ("schema", jstr(CALIBRATE_MULTI_SCHEMA_V1)),
+        ("graph_id", jstr(&resolved.graph_id)),
+        ("source_schema", jstr(&resolved.source_schema)),
+        ("scope_label", jstr(scope_label)),
+        (
+            "leakage_check",
+            leakage.map(|l| l.to_json()).unwrap_or(JsonValue::Null),
+        ),
+        ("descent", descent_json),
     ]))
 }
 
