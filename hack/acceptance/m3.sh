@@ -55,8 +55,12 @@ if "$ML_BIN" conformal "$ROOT/fixtures/rlvr_code_reward.json" \
   --positive pass \
   --fail-on-overlap \
   --graphula-bin "$G_BIN" \
-  --json >/dev/null 2>&1; then
+  --json >"$TMP_DIR/leak.out" 2>"$TMP_DIR/leak.err"; then
   echo "FAIL: conformal --fail-on-overlap unexpectedly succeeded on overlapping sets" >&2
+  exit 1
+fi
+if ! grep -q "data leakage detected" "$TMP_DIR/leak.err"; then
+  echo "FAIL: expected 'data leakage detected' error, got: $(cat "$TMP_DIR/leak.err")" >&2
   exit 1
 fi
 

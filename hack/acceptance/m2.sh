@@ -18,9 +18,10 @@ fi
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
 
-echo "[M2] Importing netstar-labs/grove v2 model with hard policy overrides..."
+echo "[M2] Importing netstar-labs/grove v2 model with hard policy overrides and range guards..."
 "$ML_BIN" import-grove "$ROOT/fixtures/grove_risk_model.json" \
   --overrides "$ROOT/fixtures/grove_policy_overrides.json" \
+  --enforce-ranges \
   --out "$TMP_DIR/grove_imported.json"
 
 PYTHONDONTWRITEBYTECODE=1 python3 - "$TMP_DIR/grove_imported.json" <<'PY'
@@ -30,6 +31,8 @@ if d.get("schema") != "graphula.ml.ensemble/v1":
     raise SystemExit(f"unexpected schema: {d.get('schema')}")
 if len(d.get("trees", [])) != 12:
     raise SystemExit(f"expected 12 trees, got {len(d.get('trees', []))}")
+if d.get("enforce_training_ranges") is not True:
+    raise SystemExit("expected enforce_training_ranges=true")
 prov = d.get("provenance", {})
 if prov.get("max_score_error_bound") != "13/2000000":
     raise SystemExit(f"unexpected error bound: {prov}")
@@ -46,6 +49,24 @@ import json, pathlib, sys
 d = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
 if d.get("valid") is not True or d.get("schema") != "graphula/v1":
     raise SystemExit(f"invalid compiled grove graph: {d}")
+PY
+
+echo "[M2] Verifying hard blocklist override holds under OOB/missing features with enforce_training_ranges..."
+"$G_BIN" eval "$TMP_DIR/grove_graph.json" \
+  --circumstance policy_override=blocklist \
+  --param risk_score=999 \
+  --json > "$TMP_DIR/eval_blk_oob.json"
+"$G_BIN" eval "$TMP_DIR/grove_graph.json" \
+  --param risk_score=999 \
+  --json > "$TMP_DIR/eval_oob.json"
+PYTHONDONTWRITEBYTECODE=1 python3 - "$TMP_DIR/eval_blk_oob.json" "$TMP_DIR/eval_oob.json" <<'PY'
+import json, pathlib, sys
+blk = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))["outputs"]["verdict"]
+oob = json.loads(pathlib.Path(sys.argv[2]).read_text(encoding="utf-8"))["outputs"]["verdict"]
+if blk.get("status") != "determined" or blk.get("sym") != "block":
+    raise SystemExit(f"blocklist override failed under OOB feature: {blk}")
+if oob.get("status") != "outsideScope":
+    raise SystemExit(f"expected outsideScope for OOB feature without override: {oob}")
 PY
 
 echo "[M2] Proving policy_override=blocklist neutralizes all 4 ensemble axes..."
@@ -74,8 +95,9 @@ if d.get("schema") != "graphula.ml.ensemble_audit/v1":
     raise SystemExit(f"unexpected pairwise schema: {d}")
 if d.get("joint_only_verdicts") != ["block"]:
     raise SystemExit(f"expected joint_only_verdicts=['block'], got {d.get('joint_only_verdicts')}")
-if d.get("cheapest_2d_flip") is None:
-    raise SystemExit(f"expected non-null cheapest_2d_flip: {d}")
+flip = d.get("cheapest_2d_flip") or {}
+if flip.get("normalized_l1_cost_exact") != "11/20" or flip.get("boundary_open") is not True:
+    raise SystemExit(f"unexpected cheapest_2d_flip infimum: {flip}")
 PY
 
 echo "[M2] Verifying fail-closed rejection of raw IEEE-754 floats in graphula.ml.ensemble/v1..."
@@ -90,34 +112,47 @@ cat > "$TMP_DIR/bad_float_ensemble.json" <<'EOF'
   "trees": [{"id": "t0", "class_index": 0, "nodes": [{"leaf": true, "value": "1"}]}]
 }
 EOF
-if "$ML_BIN" compile-ensemble "$TMP_DIR/bad_float_ensemble.json" >/dev/null 2>&1; then
+if "$ML_BIN" compile-ensemble "$TMP_DIR/bad_float_ensemble.json" >"$TMP_DIR/float.out" 2>"$TMP_DIR/float.err"; then
   echo "FAIL: compile-ensemble unexpectedly accepted raw IEEE-754 float" >&2
   exit 1
 fi
+if ! grep -q "IEEE-754" "$TMP_DIR/float.err"; then
+  echo "FAIL: expected IEEE-754 rejection message, got: $(cat "$TMP_DIR/float.err")" >&2
+  exit 1
+fi
 
-echo "[M2] Verifying fail-closed rejection of monotone-violating grove model..."
-cat > "$TMP_DIR/bad_monotone_grove.json" <<'EOF'
+echo "[M2] Verifying fail-closed rejection of monotone-violating grove model (positive control + negative)..."
+cat > "$TMP_DIR/ok_unconstrained_grove.json" <<'EOF'
 {
   "version": 2,
   "objective": "binary",
   "num_class": 1,
   "num_feature": 1,
   "feature_names": ["x"],
-  "monotone": [1],
+  "monotone": [0],
   "base": [0.0],
-  "trees": [
-    {
-      "nodes": [
-        {"f": 0, "t": 5.0, "l": 1, "r": 2},
-        {"leaf": true, "v": 2.0},
-        {"leaf": true, "v": -2.0}
-      ]
-    }
+  "rounds": [
+    [
+      {
+        "nodes": [
+          {"f": 0, "t": 5.0, "l": 1, "r": 2},
+          {"leaf": true, "v": 2.0},
+          {"leaf": true, "v": -2.0}
+        ]
+      }
+    ]
   ]
 }
 EOF
-if "$ML_BIN" import-grove "$TMP_DIR/bad_monotone_grove.json" >/dev/null 2>&1; then
+"$ML_BIN" import-grove "$TMP_DIR/ok_unconstrained_grove.json" >/dev/null
+
+sed 's/"monotone": \[0\]/"monotone": [1]/' "$TMP_DIR/ok_unconstrained_grove.json" > "$TMP_DIR/bad_monotone_grove.json"
+if "$ML_BIN" import-grove "$TMP_DIR/bad_monotone_grove.json" >"$TMP_DIR/mono.out" 2>"$TMP_DIR/mono.err"; then
   echo "FAIL: import-grove unexpectedly accepted monotone violation" >&2
+  exit 1
+fi
+if ! grep -q "monotone" "$TMP_DIR/mono.err"; then
+  echo "FAIL: expected monotone violation error, got: $(cat "$TMP_DIR/mono.err")" >&2
   exit 1
 fi
 
