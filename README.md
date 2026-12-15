@@ -28,11 +28,13 @@ Instead of tuning post-model weights on a coarse grid or silently coercing missi
 - **The exact continuous rational interval maximizing F1, precision, recall, accuracy, or cost**, rejecting fragile single-point spikes via `--min-margin`, `--folds` consensus, and `--held-out` validation (`calibrate`).
 - **Exact verdict and flip probabilities under noisy inputs or confidence distributions** over 1D histograms and 2D noise boxes, with zero Monte Carlo sampling (`uncertainty`).
 - **Pre-trial safety checks and exact paired live-trial promotion verdicts** (`PROMOTE` / `HOLD` / `REJECT`) combining 1D per-axis safety-override invariance checks (rejecting unbounded parameters), blast-radius diffs, hard capital-cap enforcement, and exact binomial sign-test combinatorics (`trial-gate`).
+- **Exact multi-tree GBDT ensemble compilation, native Apache-2.0 `netstar-labs/grove` v1/v2 import, and 2D pairwise interaction auditing** (`import-grove`, `compile-ensemble`, `audit-ensemble`), detecting joint-only verdicts invisible to 1D slices and recording provable worst-case quantization error bounds.
+- **Exact arbitrary-precision Mondrian/marginal conformal prediction, canonical row-hash leakage guards, M9 multi-parameter descent, unified `why` cards, zero-JS CSP HTML/SVG `viz` reports, and a zero-dependency JSON-RPC 2.0 `mcp` server** (`conformal`, `--fail-on-overlap`, `calibrate-multi`, `why`, `viz`, `mcp`).
 
 <!-- markframe:block:prerelease-notice:start -->
 <p align="center">
   <a href="docs/user/limitations.md">
-    <picture><source media="(prefers-color-scheme: dark)" srcset="./assets/callout-prerelease-notice.svg"/><source media="(prefers-color-scheme: light)" srcset="./assets/callout-prerelease-notice-light.svg"/><img src="./assets/callout-prerelease-notice.svg" width="100%" alt="WARNING: Pre-release v0.1.0-alpha.0: M0 and M1 verified locally; M2 planned"/></picture>
+    <picture><source media="(prefers-color-scheme: dark)" srcset="./assets/callout-prerelease-notice.svg"/><source media="(prefers-color-scheme: light)" srcset="./assets/callout-prerelease-notice-light.svg"/><img src="./assets/callout-prerelease-notice.svg" width="100%" alt="WARNING: Pre-release v0.1.0-alpha.0: M0–M3 verified locally via sh hack/ci.sh"/></picture>
   </a>
 </p>
 <!-- markframe:block:prerelease-notice:end -->
@@ -248,6 +250,70 @@ graphula validate /tmp/risk_tree.json --json
   "schema": "graphula/v1",
   "valid": true
 }
+```
+
+</details>
+
+<details>
+<summary><strong>7. Import a <code>netstar-labs/grove</code> GBDT ensemble &amp; audit 2D pairwise synergy (M2)</strong></summary>
+
+```sh
+./target/release/graphula-ml import-grove fixtures/grove_risk_model.json \
+  --overrides fixtures/grove_policy_overrides.json \
+  --out /tmp/grove_ensemble.json
+./target/release/graphula-ml audit-ensemble fixtures/risk_ensemble.json \
+  --axis-x anomaly_score \
+  --axis-y burst_count
+```
+
+```text
+Graphula-ML Pairwise Ensemble Audit — risk-and-ensemble (anomaly_score x burst_count, cells=25, flip_edges=4, override_pruned=false)
+  joint_only_verdicts: block
+```
+
+</details>
+
+<details>
+<summary><strong>8. Exact Mondrian conformal sets, unified <code>why</code> card, zero-JS <code>viz</code>, &amp; MCP server (M3)</strong></summary>
+
+```sh
+./target/release/graphula-ml conformal fixtures/rlvr_code_reward.json \
+  --calib fixtures/rlvr_conformal_calib.jsonl \
+  --test fixtures/rlvr_conformal_test.jsonl \
+  --score-node reward_score \
+  --negative fail \
+  --positive pass \
+  --alpha 1/10 \
+  --mode class \
+  --fail-on-overlap
+```
+
+```text
+Graphula-ML Exact Conformal — rlvr-code-reward (mode=class, alpha=1/10, promised>=0.9)
+  class=fail           n=12    cutoff=247/5
+  class=pass           n=12    cutoff=67
+  leakage_check: clean (overlap=0)
+```
+
+```sh
+./target/release/graphula-ml why fixtures/rlvr_code_reward.json \
+  --output verdict \
+  --target "verdict == fail" \
+  --radius 10
+```
+
+```text
+Graphula-ML Why — rlvr-code-reward (verdict=pass, status=determined)
+  focus_axis: correctness_score
+  pruned_zero_influence_axes: review_threshold
+```
+
+Generate a standalone zero-JS, zero-CDN HTML/SVG visual report or start the read-only MCP stdio server:
+
+```sh
+./target/release/graphula-ml viz fixtures/risk_ensemble.json \
+  --output verdict --axis-x anomaly_score --axis-y burst_count --out /tmp/viz.html
+./target/release/graphula-ml mcp
 ```
 
 </details>

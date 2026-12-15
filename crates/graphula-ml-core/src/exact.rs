@@ -128,6 +128,41 @@ impl ExactUint {
         res
     }
 
+    pub fn shl(&self, bits: usize) -> Self {
+        if self.is_zero() || bits == 0 {
+            return self.clone();
+        }
+        let word_shift = bits / 32;
+        let bit_shift = bits % 32;
+        let mut out = vec![0u32; word_shift + self.limbs.len() + 1];
+        let mut carry = 0u32;
+        for (i, &limb) in self.limbs.iter().enumerate() {
+            if bit_shift == 0 {
+                out[word_shift + i] = limb;
+            } else {
+                out[word_shift + i] = (limb << bit_shift) | carry;
+                carry = limb >> (32 - bit_shift);
+            }
+        }
+        if carry != 0 {
+            out[word_shift + self.limbs.len()] = carry;
+        }
+        let mut res = Self { limbs: out };
+        res.normalize();
+        res
+    }
+
+    pub fn to_u128(&self) -> Option<u128> {
+        if self.limbs.len() > 4 {
+            return None;
+        }
+        let mut v = 0u128;
+        for (i, &limb) in self.limbs.iter().enumerate() {
+            v |= (limb as u128) << (i * 32);
+        }
+        Some(v)
+    }
+
     pub fn pow2(exp: usize) -> Self {
         let mut out = Self::zero();
         out.set_bit(exp);
@@ -446,6 +481,41 @@ impl ExactRat {
                 den: self.den.clone(),
             }
         }
+    }
+
+    pub fn abs(&self) -> Self {
+        Self {
+            neg: false,
+            num: self.num.clone(),
+            den: self.den.clone(),
+        }
+    }
+
+    pub fn from_u128_ratio(num: u128, den: u128) -> Result<Self, String> {
+        Self::from_parts(false, ExactUint::from_u128(num), ExactUint::from_u128(den))
+    }
+
+    /// Computes exact `ceil(self)` for a non-negative rational into `usize`.
+    pub fn ceil_usize(&self) -> Result<usize, String> {
+        if self.is_negative() {
+            return Err(format!(
+                "ceil_usize requires non-negative rational, got {}",
+                self
+            ));
+        }
+        if self.is_zero() {
+            return Ok(0);
+        }
+        let (q, r) = self.num.div_rem(&self.den);
+        let ceiled = if r.is_zero() {
+            q
+        } else {
+            q.add(&ExactUint::one())
+        };
+        ceiled
+            .to_decimal_string()
+            .parse::<usize>()
+            .map_err(|_| format!("ceil_usize overflow for {}", self))
     }
 
     pub fn add(&self, other: &Self) -> Self {

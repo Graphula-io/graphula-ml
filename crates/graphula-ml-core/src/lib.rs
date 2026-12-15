@@ -1,6 +1,11 @@
+pub mod conformal;
 pub mod driver;
+pub mod ensemble;
 pub mod exact;
 pub mod json;
+pub mod mcp;
+pub mod overlap;
+pub mod report;
 pub mod rubric;
 pub mod tree;
 pub mod trial_gate;
