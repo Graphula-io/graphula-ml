@@ -155,24 +155,25 @@ And on a compiled axis-aligned decision tree (`fixtures/risk_decision_tree.json`
 
 ```sh
 ./target/release/graphula-ml calibrate fixtures/rlvr_code_reward.json \
-  --input fixtures/rlvr_scores_labeled.jsonl \
+  --input fixtures/rlvr_conformal_calib.jsonl \
   --param weight_correctness \
   --output verdict \
   --positive pass \
   --objective f1 \
   --min-margin 1/50 \
   --folds 2 \
-  --held-out fixtures/rlvr_scores_labeled.jsonl
+  --held-out fixtures/rlvr_conformal_test.jsonl \
+  --fail-on-overlap
 ```
 
 ```text
 Graphula-ML Exact Calibration — rlvr-code-reward (param=weight_correctness, objective=f1)
-  optimal interval: [60, 480/7)  witness: 450/7
-  metrics: F1=1  Precision=1  Recall=1  FPR=0  (unresolved=1, outsideScope=1)
-  stability: moderate_plateau  margin=3/70  held_out_f1=1
+  optimal interval: [220/3, 100]  witness: 260/3
+  metrics: F1=22/23  Precision=1  Recall=11/12  FPR=0  (unresolved=1, outsideScope=1)
+  stability: stable_plateau  margin=2/15  held_out_f1=18/19
 ```
 
-This example passes the tuning file to `--held-out` as well, so `held_out_f1=1` repeats the in-sample fit and shows only the output format. Pass a separate labelled file to measure held-out `F1`.
+`--fail-on-overlap` verifies zero canonical feature overlap between the tuning split (`rlvr_conformal_calib.jsonl`) and the disjoint held-out test split (`rlvr_conformal_test.jsonl`).
 
 </details>
 

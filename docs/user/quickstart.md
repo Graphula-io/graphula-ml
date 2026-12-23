@@ -59,17 +59,18 @@ On the compiled decision tree (`anomaly_score` axis):
 
 ```sh
 ./target/release/graphula-ml calibrate fixtures/rlvr_code_reward.json \
-  --input fixtures/rlvr_scores_labeled.jsonl \
+  --input fixtures/rlvr_conformal_calib.jsonl \
   --param weight_correctness \
   --output verdict \
   --positive pass \
   --objective f1 \
   --min-margin 1/50 \
   --folds 2 \
-  --held-out fixtures/rlvr_scores_labeled.jsonl
+  --held-out fixtures/rlvr_conformal_test.jsonl \
+  --fail-on-overlap
 ```
 
-This command passes the tuning file to `--held-out` as well, so the `held_out_f1` it prints repeats the in-sample fit. Pass a separate labelled file to measure held-out `F1`.
+`--fail-on-overlap` verifies zero canonical feature overlap between the tuning split and the disjoint held-out split.
 
 ## 6. Propagate Input Uncertainty (1D Histogram & 2D Noise Box)
 
