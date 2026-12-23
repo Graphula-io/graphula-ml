@@ -168,6 +168,8 @@ Graphula-ML Exact Calibration — rlvr-code-reward (param=weight_correctness, ob
   stability: moderate_plateau  margin=3/70  held_out_f1=1
 ```
 
+This example passes the tuning file to `--held-out` as well, so `held_out_f1=1` repeats the in-sample fit and shows only the output format. Pass a separate labelled file to measure held-out `F1`.
+
 </details>
 
 <details>
