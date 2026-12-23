@@ -69,6 +69,8 @@ On the compiled decision tree (`anomaly_score` axis):
   --held-out fixtures/rlvr_scores_labeled.jsonl
 ```
 
+This command passes the tuning file to `--held-out` as well, so the `held_out_f1` it prints repeats the in-sample fit. Pass a separate labelled file to measure held-out `F1`.
+
 ## 6. Propagate Input Uncertainty (1D Histogram & 2D Noise Box)
 
 ```sh
