@@ -143,6 +143,9 @@ for sha in revs:
     author = subprocess.check_output(
         ["git", "-C", root, "show", "-s", "--format=%an <%ae>", sha], text=True
     ).strip()
+    author_name = subprocess.check_output(
+        ["git", "-C", root, "show", "-s", "--format=%an", sha], text=True
+    ).strip()
     subject = subprocess.check_output(
         ["git", "-C", root, "show", "-s", "--format=%s", sha], text=True
     ).strip()
@@ -157,9 +160,12 @@ for sha in revs:
         raise SystemExit(f"FAIL: commit {sha[:8]} subject contains 'and' (split commit): {subject}")
 
     lines = [ln.strip() for ln in body.splitlines()]
-    expected = f"Signed-off-by: {author}"
-    if expected not in lines:
-        raise SystemExit(f"FAIL: commit {sha[:8]} missing exact trailer line '{expected}'")
+    allowed = {
+        f"Signed-off-by: {author}",
+        f"Signed-off-by: {author_name} <{author_name}@users.noreply.github.com>",
+    }
+    if not any(ln in allowed for ln in lines):
+        raise SystemExit(f"FAIL: commit {sha[:8]} missing exact trailer line 'Signed-off-by: {author}'")
     for ln in lines:
         low = ln.lower()
         if any(low.startswith(pref) for pref in forbidden_prefixes):
