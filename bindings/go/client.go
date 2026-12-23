@@ -114,7 +114,7 @@ type CalibrateStability struct {
 	Verdict             string `json:"verdict"`
 }
 
-// CalibrateOptions configures optional M8 stability, held-out, k-fold, and metric constraints.
+// CalibrateOptions configures optional M8 stability, held-out, k-fold, leakage, and metric constraints.
 type CalibrateOptions struct {
 	MinMargin     string
 	HeldOut       string
@@ -123,6 +123,20 @@ type CalibrateOptions struct {
 	MinPrecision  string
 	MinRecall     string
 	StrictMissing bool
+	FailOnOverlap bool
+}
+
+// OverlapReport records canonical row-hash leakage checking between two JSONL datasets.
+type OverlapReport struct {
+	Schema               string   `json:"schema"`
+	Status               string   `json:"status"`
+	ReferenceRows        int      `json:"reference_rows"`
+	CandidateRows        int      `json:"candidate_rows"`
+	ExactOverlapCount    int      `json:"exact_overlap_count"`
+	SameDataset          bool     `json:"same_dataset"`
+	ReferenceFingerprint string   `json:"reference_fingerprint"`
+	CandidateFingerprint string   `json:"candidate_fingerprint"`
+	SampleOverlappingIDs []string `json:"sample_overlapping_ids"`
 }
 
 // CalibrateReport is the canonical graphula.ml.calibrate/v1 payload.
@@ -131,7 +145,125 @@ type CalibrateReport struct {
 	GraphID      string              `json:"graph_id"`
 	SourceSchema string              `json:"source_schema"`
 	Stability    *CalibrateStability `json:"stability,omitempty"`
+	LeakageCheck *OverlapReport      `json:"leakage_check,omitempty"`
 	Tune         TuneSummary         `json:"tune"`
+}
+
+// GbdtImportOptions configures importing a standard XGBoost or LightGBM JSON model.
+type GbdtImportOptions struct {
+	ID            string
+	Title         string
+	ScaleDecimals int // 0 uses CLI default (6)
+	Margin        string
+	EnforceRanges bool
+	OverridesPath string
+}
+
+// EnsembleAuditReport is the canonical graphula.ml.ensemble_audit/v1 pairwise audit payload.
+type EnsembleAuditReport struct {
+	Schema            string          `json:"schema"`
+	GraphID           string          `json:"graph_id"`
+	AxisX             string          `json:"axis_x"`
+	AxisY             string          `json:"axis_y"`
+	OverridePruned    bool            `json:"override_pruned"`
+	CellCount         int             `json:"cell_count"`
+	FlipEdges         int             `json:"flip_edges"`
+	JointOnlyVerdicts []string        `json:"joint_only_verdicts"`
+	Cheapest2DFlip    json.RawMessage `json:"cheapest_2d_flip,omitempty"`
+}
+
+// CalibrateMultiOptions configures multi-parameter calibration via Graphula M9 descent.
+type CalibrateMultiOptions struct {
+	Objective     string
+	Directions    string
+	Restarts      int
+	Seed          uint64
+	MaxIters      int
+	MinMargin     string
+	HeldOut       string
+	StrictMissing bool
+	FailOnOverlap bool
+}
+
+// CalibrateMultiReport is the canonical graphula.ml.calibrate_multi/v1 payload.
+type CalibrateMultiReport struct {
+	Schema       string          `json:"schema"`
+	GraphID      string          `json:"graph_id"`
+	SourceSchema string          `json:"source_schema"`
+	ScopeLabel   string          `json:"scope_label"`
+	LeakageCheck *OverlapReport  `json:"leakage_check,omitempty"`
+	Descent      json.RawMessage `json:"descent"`
+}
+
+// ConformalOptions configures exact Mondrian per-class or marginal split conformal prediction.
+type ConformalOptions struct {
+	ScoreNode     string
+	LabelNode     string
+	NegativeClass string
+	PositiveClass string
+	Alpha         string
+	Mode          string // "class" or "marginal"
+	TestPath      string
+	StrictMissing bool
+	FailOnOverlap bool
+}
+
+// ConformalReport is the canonical graphula.ml.conformal/v1 payload.
+type ConformalReport struct {
+	Schema                  string            `json:"schema"`
+	GraphID                 string            `json:"graph_id"`
+	SourceSchema            string            `json:"source_schema"`
+	Mode                    string            `json:"mode"`
+	AlphaExact              string            `json:"alpha_exact"`
+	PromisedCoverageExact   string            `json:"promised_coverage_exact"`
+	PromisedCoverageDecimal string            `json:"promised_coverage_decimal"`
+	MinRowsForFinite        int               `json:"min_rows_for_finite_threshold"`
+	ScoreNode               string            `json:"score_node"`
+	LabelNode               string            `json:"label_node"`
+	CalibrationTotalRows    int               `json:"calibration_total_rows"`
+	CalibrationUnresolved   int               `json:"calibration_unresolved"`
+	CalibrationOutsideScope int               `json:"calibration_outside_scope"`
+	CalibrationOtherLabels  int               `json:"calibration_other_labels"`
+	Thresholds              []json.RawMessage `json:"thresholds"`
+	LeakageCheck            *OverlapReport    `json:"leakage_check,omitempty"`
+	TestEvaluation          json.RawMessage   `json:"test_evaluation,omitempty"`
+}
+
+// WhyOptions configures a unified graphula-ml why query.
+type WhyOptions struct {
+	Output        string
+	Params        map[string]string
+	Circumstances map[string]string
+	Axis          string
+	Target        string
+	Radius        string
+	StrictMissing bool
+}
+
+// WhyReport is the canonical graphula.ml.why/v1 payload.
+type WhyReport struct {
+	Schema                  string          `json:"schema"`
+	GraphID                 string          `json:"graph_id"`
+	Output                  string          `json:"output"`
+	EpistemicStatus         string          `json:"epistemic_status"`
+	NominalValue            string          `json:"nominal_value"`
+	FocusAxis               string          `json:"focus_axis,omitempty"`
+	PrunedZeroInfluenceAxes []string        `json:"pruned_zero_influence_axes"`
+	Explain                 json.RawMessage `json:"explain"`
+	AxisRanking             json.RawMessage `json:"axis_ranking"`
+	NearestFlip             json.RawMessage `json:"nearest_flip,omitempty"`
+	Uncertainty             json.RawMessage `json:"uncertainty,omitempty"`
+}
+
+// VizOptions configures zero-JS self-contained HTML/SVG report generation.
+type VizOptions struct {
+	Output        string
+	Params        map[string]string
+	Circumstances map[string]string
+	Axis          string
+	AxisX         string
+	AxisY         string
+	StrictMissing bool
 }
 
 // UncertaintyOptions configures a 1D noise box, 1D histogram file, or 2D noise box query.
@@ -435,6 +567,9 @@ func (c *Client) CalibrateWithOptions(
 	if opts.StrictMissing {
 		args = append(args, "--strict-missing")
 	}
+	if opts.FailOnOverlap {
+		args = append(args, "--fail-on-overlap")
+	}
 	args = c.appendGraphulaBin(args)
 	args = append(args, "--json")
 
@@ -575,6 +710,323 @@ func (c *Client) TrialGate(ctx context.Context, incumbentPath, candidatePath str
 		return nil, fmt.Errorf("decode trial-gate JSON: %w", err)
 	}
 	return &rep, nil
+}
+
+// CompileEnsemble compiles a graphula.ml.ensemble/v1 file into canonical graphula/v1 JSON.
+func (c *Client) CompileEnsemble(ctx context.Context, ensemblePath string) (json.RawMessage, error) {
+	out, err := c.run(ctx, "compile-ensemble", ensemblePath)
+	if err != nil {
+		return nil, err
+	}
+	var raw json.RawMessage
+	if err := json.Unmarshal(out, &raw); err != nil {
+		return nil, fmt.Errorf("decode compile-ensemble JSON: %w", err)
+	}
+	return raw, nil
+}
+
+func (c *Client) importGBDT(ctx context.Context, subcmd, modelPath string, opts GbdtImportOptions) (json.RawMessage, error) {
+	args := []string{subcmd, modelPath}
+	if opts.ID != "" {
+		args = append(args, "--id", opts.ID)
+	}
+	if opts.Title != "" {
+		args = append(args, "--title", opts.Title)
+	}
+	if opts.ScaleDecimals < 0 {
+		return nil, fmt.Errorf("scale_decimals must be >= 0, got %d", opts.ScaleDecimals)
+	}
+	if opts.ScaleDecimals > 0 {
+		args = append(args, "--scale-decimals", strconv.Itoa(opts.ScaleDecimals))
+	}
+	if opts.Margin != "" {
+		args = append(args, "--margin", opts.Margin)
+	}
+	if opts.EnforceRanges {
+		args = append(args, "--enforce-ranges")
+	}
+	if opts.OverridesPath != "" {
+		args = append(args, "--overrides", opts.OverridesPath)
+	}
+	out, err := c.run(ctx, args...)
+	if err != nil {
+		return nil, err
+	}
+	var raw json.RawMessage
+	if err := json.Unmarshal(out, &raw); err != nil {
+		return nil, fmt.Errorf("decode %s JSON: %w", subcmd, err)
+	}
+	return raw, nil
+}
+
+// ImportXGBoost imports a standard XGBoost JSON model into exact graphula.ml.ensemble/v1 JSON.
+func (c *Client) ImportXGBoost(ctx context.Context, modelPath string, opts GbdtImportOptions) (json.RawMessage, error) {
+	return c.importGBDT(ctx, "import-xgboost", modelPath, opts)
+}
+
+// ImportLightGBM imports a standard LightGBM dump_model() JSON into exact graphula.ml.ensemble/v1 JSON.
+func (c *Client) ImportLightGBM(ctx context.Context, modelPath string, opts GbdtImportOptions) (json.RawMessage, error) {
+	return c.importGBDT(ctx, "import-lightgbm", modelPath, opts)
+}
+
+// AuditEnsemble runs an exact 2D pairwise interaction audit on a graphula.ml.ensemble/v1 spec.
+func (c *Client) AuditEnsemble(ctx context.Context, ensemblePath, axisX, axisY string, params, circumstances map[string]string) (*EnsembleAuditReport, error) {
+	if err := validateKey("axis-x", axisX); err != nil {
+		return nil, err
+	}
+	if err := validateKey("axis-y", axisY); err != nil {
+		return nil, err
+	}
+	args := []string{"audit-ensemble", ensemblePath, "--axis-x", axisX, "--axis-y", axisY}
+	for _, k := range sortedKeys(params) {
+		if err := validateKey("param", k); err != nil {
+			return nil, err
+		}
+		args = append(args, "--param", fmt.Sprintf("%s=%s", k, params[k]))
+	}
+	for _, k := range sortedKeys(circumstances) {
+		if err := validateKey("circumstance", k); err != nil {
+			return nil, err
+		}
+		args = append(args, "--circumstance", fmt.Sprintf("%s=%s", k, circumstances[k]))
+	}
+	args = append(args, "--json")
+	out, err := c.run(ctx, args...)
+	if err != nil {
+		return nil, err
+	}
+	var rep EnsembleAuditReport
+	if err := json.Unmarshal(out, &rep); err != nil {
+		return nil, fmt.Errorf("decode audit-ensemble JSON: %w", err)
+	}
+	return &rep, nil
+}
+
+// CalibrateMulti jointly calibrates multiple coupled parameters via Graphula M9 descent.
+func (c *Client) CalibrateMulti(ctx context.Context, inputPath, rowsPath string, params []string, outputNode, positiveLabel string, opts CalibrateMultiOptions) (*CalibrateMultiReport, error) {
+	if len(params) < 2 {
+		return nil, fmt.Errorf("calibrate-multi requires at least 2 parameters")
+	}
+	for _, p := range params {
+		if err := validateKey("param", p); err != nil {
+			return nil, err
+		}
+	}
+	args := []string{
+		"calibrate-multi", inputPath,
+		"--input", rowsPath,
+		"--params", strings.Join(params, ","),
+		"--output", outputNode,
+		"--positive", positiveLabel,
+	}
+	if opts.Objective != "" {
+		args = append(args, "--objective", opts.Objective)
+	}
+	if opts.Directions != "" {
+		args = append(args, "--directions", opts.Directions)
+	}
+	if opts.Restarts < 0 {
+		return nil, fmt.Errorf("restarts must be >= 0, got %d", opts.Restarts)
+	}
+	if opts.Restarts > 0 {
+		args = append(args, "--restarts", strconv.Itoa(opts.Restarts))
+	}
+	if opts.Seed > 0 {
+		args = append(args, "--seed", strconv.FormatUint(opts.Seed, 10))
+	}
+	if opts.MaxIters < 0 {
+		return nil, fmt.Errorf("max_iters must be >= 0, got %d", opts.MaxIters)
+	}
+	if opts.MaxIters > 0 {
+		args = append(args, "--max-iters", strconv.Itoa(opts.MaxIters))
+	}
+	if opts.MinMargin != "" {
+		args = append(args, "--min-margin", opts.MinMargin)
+	}
+	if opts.HeldOut != "" {
+		args = append(args, "--held-out", opts.HeldOut)
+	}
+	if opts.StrictMissing {
+		args = append(args, "--strict-missing")
+	}
+	if opts.FailOnOverlap {
+		args = append(args, "--fail-on-overlap")
+	}
+	args = c.appendGraphulaBin(args)
+	args = append(args, "--json")
+	out, err := c.run(ctx, args...)
+	if err != nil {
+		return nil, err
+	}
+	var rep CalibrateMultiReport
+	if err := json.Unmarshal(out, &rep); err != nil {
+		return nil, fmt.Errorf("decode calibrate-multi JSON: %w", err)
+	}
+	return &rep, nil
+}
+
+// Conformal computes exact Mondrian per-class or marginal split conformal thresholds and optional coverage.
+func (c *Client) Conformal(ctx context.Context, inputPath, calibPath string, opts ConformalOptions) (*ConformalReport, error) {
+	args := []string{
+		"conformal", inputPath,
+		"--calib", calibPath,
+		"--score-node", opts.ScoreNode,
+		"--negative", opts.NegativeClass,
+		"--positive", opts.PositiveClass,
+	}
+	if opts.LabelNode != "" {
+		args = append(args, "--label-node", opts.LabelNode)
+	}
+	if opts.Alpha != "" {
+		args = append(args, "--alpha", opts.Alpha)
+	}
+	if opts.Mode != "" {
+		args = append(args, "--mode", opts.Mode)
+	}
+	if opts.TestPath != "" {
+		args = append(args, "--test", opts.TestPath)
+	}
+	if opts.StrictMissing {
+		args = append(args, "--strict-missing")
+	}
+	if opts.FailOnOverlap {
+		args = append(args, "--fail-on-overlap")
+	}
+	args = c.appendGraphulaBin(args)
+	args = append(args, "--json")
+	out, err := c.run(ctx, args...)
+	if err != nil {
+		return nil, err
+	}
+	var rep ConformalReport
+	if err := json.Unmarshal(out, &rep); err != nil {
+		return nil, fmt.Errorf("decode conformal JSON: %w", err)
+	}
+	return &rep, nil
+}
+
+// Why produces a unified verdict explanation combining explain, rank-axes, optional flip, and uncertainty.
+func (c *Client) Why(ctx context.Context, inputPath string, opts WhyOptions) (*WhyReport, error) {
+	args := []string{"why", inputPath, "--output", opts.Output}
+	for _, k := range sortedKeys(opts.Params) {
+		if err := validateKey("param", k); err != nil {
+			return nil, err
+		}
+		args = append(args, "--param", fmt.Sprintf("%s=%s", k, opts.Params[k]))
+	}
+	for _, k := range sortedKeys(opts.Circumstances) {
+		if err := validateKey("circumstance", k); err != nil {
+			return nil, err
+		}
+		args = append(args, "--circumstance", fmt.Sprintf("%s=%s", k, opts.Circumstances[k]))
+	}
+	if opts.Axis != "" {
+		args = append(args, "--axis", opts.Axis)
+	}
+	if opts.Target != "" {
+		args = append(args, "--target", opts.Target)
+	}
+	if opts.Radius != "" {
+		args = append(args, "--radius", opts.Radius)
+	}
+	if opts.StrictMissing {
+		args = append(args, "--strict-missing")
+	}
+	args = c.appendGraphulaBin(args)
+	args = append(args, "--json")
+	out, err := c.run(ctx, args...)
+	if err != nil {
+		return nil, err
+	}
+	var rep WhyReport
+	if err := json.Unmarshal(out, &rep); err != nil {
+		return nil, fmt.Errorf("decode why JSON: %w", err)
+	}
+	return &rep, nil
+}
+
+// Viz renders a standalone zero-JS HTML/SVG report string.
+func (c *Client) Viz(ctx context.Context, inputPath string, opts VizOptions) (string, error) {
+	args := []string{"viz", inputPath, "--output", opts.Output}
+	for _, k := range sortedKeys(opts.Params) {
+		if err := validateKey("param", k); err != nil {
+			return "", err
+		}
+		args = append(args, "--param", fmt.Sprintf("%s=%s", k, opts.Params[k]))
+	}
+	for _, k := range sortedKeys(opts.Circumstances) {
+		if err := validateKey("circumstance", k); err != nil {
+			return "", err
+		}
+		args = append(args, "--circumstance", fmt.Sprintf("%s=%s", k, opts.Circumstances[k]))
+	}
+	if opts.Axis != "" {
+		args = append(args, "--axis", opts.Axis)
+	}
+	if (opts.AxisX != "") != (opts.AxisY != "") {
+		return "", fmt.Errorf("viz requires both AxisX and AxisY together")
+	}
+	if opts.AxisX != "" && opts.AxisY != "" {
+		args = append(args, "--axis-x", opts.AxisX, "--axis-y", opts.AxisY)
+	}
+	if opts.StrictMissing {
+		args = append(args, "--strict-missing")
+	}
+	args = c.appendGraphulaBin(args)
+	out, err := c.run(ctx, args...)
+	if err != nil {
+		return "", err
+	}
+	return string(out), nil
+}
+
+// PolicyVerifyOptions configures author-time policy verification and cliff sign-off card synthesis.
+type PolicyVerifyOptions struct {
+	Output              string
+	Params              map[string]string
+	Circumstances       map[string]string
+	RequireCitations    bool
+	StrictMissingGuards bool
+}
+
+// VerifyPolicy runs compiler-verified policy checks and emits graphula.ml.policy_signoff/v1 JSON.
+func (c *Client) VerifyPolicy(ctx context.Context, inputPath string, opts PolicyVerifyOptions) (json.RawMessage, error) {
+	args := []string{"verify-policy", inputPath}
+	if opts.Output != "" {
+		if err := validateKey("output", opts.Output); err != nil {
+			return nil, err
+		}
+		args = append(args, "--output", opts.Output)
+	}
+	for _, k := range sortedKeys(opts.Params) {
+		if err := validateKey("param", k); err != nil {
+			return nil, err
+		}
+		args = append(args, "--param", fmt.Sprintf("%s=%s", k, opts.Params[k]))
+	}
+	for _, k := range sortedKeys(opts.Circumstances) {
+		if err := validateKey("circumstance", k); err != nil {
+			return nil, err
+		}
+		args = append(args, "--circumstance", fmt.Sprintf("%s=%s", k, opts.Circumstances[k]))
+	}
+	if opts.RequireCitations {
+		args = append(args, "--require-citations")
+	}
+	if opts.StrictMissingGuards {
+		args = append(args, "--strict-missing-guards")
+	}
+	args = c.appendGraphulaBin(args)
+	args = append(args, "--json")
+	out, err := c.run(ctx, args...)
+	if err != nil {
+		return nil, err
+	}
+	var raw json.RawMessage
+	if err := json.Unmarshal(out, &raw); err != nil {
+		return nil, fmt.Errorf("decode verify-policy JSON: %w", err)
+	}
+	return raw, nil
 }
 
 func sortedKeys(m map[string]string) []string {

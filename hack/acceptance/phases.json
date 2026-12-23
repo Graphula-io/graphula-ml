@@ -15,9 +15,15 @@
     },
     {
       "id": "M2",
-      "title": "Multi-Tree Ensemble Compiler",
-      "status": "planned",
+      "title": "Multi-Tree Ensemble Compiler & Zero-Dep GBDT Importers",
+      "status": "done",
       "gate": "hack/acceptance/m2.sh"
+    },
+    {
+      "id": "M3",
+      "title": "Conformal Guarantees, Leakage Guard, Multi-Param Descent, Viz & MCP",
+      "status": "done",
+      "gate": "hack/acceptance/m3.sh"
     }
   ]
 }

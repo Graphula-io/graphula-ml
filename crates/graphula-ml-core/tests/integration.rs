@@ -1,12 +1,31 @@
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
 
-use graphula_ml_core::driver::{
-    audit_reward, calibrate_scores, calibrate_scores_with_options, mine_boundary,
-    resolve_graphula_bin, write_exclusive_temp_with, CalibrateOptions, AUDIT_SCHEMA_V1,
-    BOUNDARY_SCHEMA_V1, CALIBRATE_SCHEMA_V1,
+use graphula_ml_core::conformal::{
+    run_conformal, ConformalMode, ConformalOptions, CONFORMAL_SCHEMA_V1,
 };
+use graphula_ml_core::driver::{
+    audit_reward, calibrate_multi, calibrate_scores, calibrate_scores_with_options, mine_boundary,
+    resolve_graphula_bin, run_graphula_json, write_exclusive_temp_with, CalibrateMultiOptions,
+    CalibrateOptions, AUDIT_SCHEMA_V1, BOUNDARY_SCHEMA_V1, CALIBRATE_MULTI_SCHEMA_V1,
+    CALIBRATE_SCHEMA_V1,
+};
+use graphula_ml_core::ensemble::{
+    audit_ensemble_pairwise, compile_ensemble_to_graphula_v1, ensemble_to_json,
+    eval_ensemble_exact, import_lightgbm_model, import_xgboost_model,
+    parse_circumstances_and_overrides, parse_ensemble_spec, GbdtImportOptions,
+    ENSEMBLE_AUDIT_SCHEMA_V1, ENSEMBLE_SCHEMA_V1,
+};
+use graphula_ml_core::exact::ExactRat;
 use graphula_ml_core::json::{parse_json, validate_exact_scalar, JsonValue, MAX_JSON_DEPTH};
+use graphula_ml_core::mcp::{McpServer, MCP_PROTOCOL_VERSION};
+use graphula_ml_core::policy_verify::{
+    verify_policy_file, verify_policy_json_str, PolicyVerifyOptions, POLICY_SIGNOFF_SCHEMA_V1,
+};
+use graphula_ml_core::report::{
+    explain_why, render_viz_html, VizOptions, WhyOptions, WHY_SCHEMA_V1,
+};
 use graphula_ml_core::rubric::{compile_rubric_to_graphula_v1, parse_rubric_spec};
 use graphula_ml_core::tree::{compile_tree_to_graphula_v1, parse_tree_spec, MAX_TREE_DEPTH};
 use graphula_ml_core::trial_gate::{
@@ -1477,4 +1496,793 @@ fn blockers_outside_scope_2d_numeric_and_unbounded_safety_bypass() {
     );
 
     let _ = fs::remove_dir_all(&tmp_dir);
+}
+
+#[test]
+fn m2_ensemble_gbdt_import_override_pruning_and_pairwise_audit() {
+    let root = workspace_root();
+    let bin = find_graphula_bin();
+    let xgb_path = root.join("fixtures/xgb_risk_model.json");
+    let lgbm_path = root.join("fixtures/lgbm_risk_model.json");
+    let overrides_path = root.join("fixtures/gbdt_policy_overrides.json");
+    let risk_ensemble_path = root.join("fixtures/risk_ensemble.json");
+
+    // 1. Import standard XGBoost 12-tree binary model and LightGBM 6-tree model with hard overrides
+    let xgb_val = parse_json(&fs::read_to_string(&xgb_path).unwrap()).unwrap();
+    let lgbm_val = parse_json(&fs::read_to_string(&lgbm_path).unwrap()).unwrap();
+    let ov_val = parse_json(&fs::read_to_string(&overrides_path).unwrap()).unwrap();
+    let (circs, ovs) = parse_circumstances_and_overrides(ov_val.as_obj().unwrap()).unwrap();
+    let spec = import_xgboost_model(
+        &xgb_val,
+        &GbdtImportOptions {
+            circumstances: circs.clone(),
+            overrides: ovs.clone(),
+            ..GbdtImportOptions::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(spec.trees.len(), 12);
+    assert_eq!(spec.features.len(), 3);
+    let prov = spec.provenance.as_ref().unwrap();
+    assert_eq!(prov.max_score_error_bound.as_deref(), Some("13/2000000"));
+    assert!(prov.source_format.starts_with("xgboost/json"));
+
+    let lgbm_spec = import_lightgbm_model(
+        &lgbm_val,
+        &GbdtImportOptions {
+            circumstances: circs,
+            overrides: ovs,
+            ..GbdtImportOptions::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(lgbm_spec.trees.len(), 6);
+    assert_eq!(lgbm_spec.features.len(), 3);
+    let lprov = lgbm_spec.provenance.as_ref().unwrap();
+    assert_eq!(lprov.max_score_error_bound.as_deref(), Some("7/2000000"));
+    assert!(lprov.source_format.starts_with("lightgbm/dump_model"));
+
+    // 2. Round-trip ensemble JSON -> parse -> compile -> validate & audit_reward under override
+    let ens_json = ensemble_to_json(&spec);
+    assert_eq!(
+        ens_json
+            .as_obj()
+            .unwrap()
+            .get("schema")
+            .unwrap()
+            .as_str()
+            .unwrap(),
+        ENSEMBLE_SCHEMA_V1
+    );
+    let reparsed = parse_ensemble_spec(&ens_json).unwrap();
+    let compiled = compile_ensemble_to_graphula_v1(&reparsed);
+    assert_eq!(
+        compiled
+            .as_obj()
+            .unwrap()
+            .get("schema")
+            .unwrap()
+            .as_str()
+            .unwrap(),
+        "graphula/v1"
+    );
+
+    let tmp_dir = std::env::temp_dir().join(format!("graphula-ml-m2-it-{}", std::process::id()));
+    let _ = fs::create_dir_all(&tmp_dir);
+    let ens_file = tmp_dir.join("xgb_imported.json");
+    fs::write(&ens_file, ens_json.to_json_string()).unwrap();
+
+    let override_audit = audit_reward(
+        &bin,
+        &ens_file,
+        &[],
+        &[("policy_override".to_string(), "blocklist".to_string())],
+        &["verdict".to_string()],
+    )
+    .unwrap();
+    let oam = override_audit.as_obj().unwrap();
+    assert_eq!(oam.get("total_label_flips").unwrap().as_i128().unwrap(), 0);
+    assert_eq!(
+        oam.get("pruned_zero_influence_axes")
+            .unwrap()
+            .as_arr()
+            .unwrap()
+            .len(),
+        4
+    );
+
+    // 3. Pairwise 2D interaction audit detects joint-only block verdict
+    let re_val = parse_json(&fs::read_to_string(&risk_ensemble_path).unwrap()).unwrap();
+    let re_spec = parse_ensemble_spec(&re_val).unwrap();
+    let pairwise =
+        audit_ensemble_pairwise(&re_spec, "anomaly_score", "burst_count", &[], &[]).unwrap();
+    let pm = pairwise.as_obj().unwrap();
+    assert_eq!(
+        pm.get("schema").unwrap().as_str().unwrap(),
+        ENSEMBLE_AUDIT_SCHEMA_V1
+    );
+    let joint = pm.get("joint_only_verdicts").unwrap().as_arr().unwrap();
+    assert_eq!(joint.len(), 1);
+    assert_eq!(joint[0].as_str().unwrap(), "block");
+
+    // 4. Fail-closed: raw float rejected in graphula.ml.ensemble/v1
+    let bad_float_ens = parse_json(
+        r#"{
+            "schema": "graphula.ml.ensemble/v1",
+            "id": "bad",
+            "objective": "binary",
+            "classes": ["allow", "block"],
+            "base": [0.5],
+            "features": [{"name": "x", "min": "0", "max": "10", "default": "5"}],
+            "trees": [{"id": "t0", "class_index": 0, "nodes": [{"leaf": true, "value": "1"}]}]
+        }"#,
+    )
+    .unwrap();
+    assert!(parse_ensemble_spec(&bad_float_ens)
+        .unwrap_err()
+        .0
+        .contains("IEEE-754"));
+
+    let _ = fs::remove_dir_all(&tmp_dir);
+}
+
+#[test]
+fn m3_conformal_overlap_descent_why_viz_and_mcp() {
+    let root = workspace_root();
+    let bin = find_graphula_bin();
+    let rubric_path = root.join("fixtures/rlvr_code_reward.json");
+    let ensemble_path = root.join("fixtures/risk_ensemble.json");
+    let calib_path = root.join("fixtures/rlvr_conformal_calib.jsonl");
+    let test_path = root.join("fixtures/rlvr_conformal_test.jsonl");
+
+    // 1. Exact Mondrian per-class conformal prediction with clean overlap guard
+    let conf = run_conformal(
+        &bin,
+        &rubric_path,
+        &calib_path,
+        Some(&test_path),
+        &ConformalOptions {
+            score_node: "reward_score".to_string(),
+            label_node: "verdict".to_string(),
+            negative_class: "fail".to_string(),
+            positive_class: "pass".to_string(),
+            alpha: "1/10".to_string(),
+            mode: ConformalMode::Class,
+            strict_missing: false,
+            fail_on_overlap: true,
+        },
+    )
+    .unwrap();
+    let cm = conf.as_obj().unwrap();
+    assert_eq!(
+        cm.get("schema").unwrap().as_str().unwrap(),
+        CONFORMAL_SCHEMA_V1
+    );
+    assert_eq!(
+        cm.get("leakage_check")
+            .unwrap()
+            .as_obj()
+            .unwrap()
+            .get("status")
+            .unwrap()
+            .as_str()
+            .unwrap(),
+        "clean"
+    );
+    assert_eq!(
+        cm.get("calibration_unresolved").unwrap().as_i128().unwrap(),
+        1
+    );
+    assert_eq!(
+        cm.get("calibration_outside_scope")
+            .unwrap()
+            .as_i128()
+            .unwrap(),
+        1
+    );
+    let eval_m = cm.get("test_evaluation").unwrap().as_obj().unwrap();
+    let cov_m = eval_m.get("overall_coverage").unwrap().as_obj().unwrap();
+    assert_eq!(cov_m.get("covered").unwrap().as_i128().unwrap(), 20);
+    assert_eq!(cov_m.get("total").unwrap().as_i128().unwrap(), 20);
+    assert_eq!(cov_m.get("exact").unwrap().as_str().unwrap(), "1");
+
+    // 2. Leakage fail-closed when calib == test and fail_on_overlap is true
+    let leak_err = run_conformal(
+        &bin,
+        &rubric_path,
+        &calib_path,
+        Some(&calib_path),
+        &ConformalOptions {
+            score_node: "reward_score".to_string(),
+            label_node: "verdict".to_string(),
+            negative_class: "fail".to_string(),
+            positive_class: "pass".to_string(),
+            alpha: "1/10".to_string(),
+            mode: ConformalMode::Class,
+            strict_missing: false,
+            fail_on_overlap: true,
+        },
+    );
+    assert!(leak_err.is_err());
+    assert!(leak_err.unwrap_err().contains("data leakage detected"));
+
+    // 3. M9 calibrate-multi preserves scope_label and verifies clean held-out split
+    let multi = calibrate_multi(
+        &bin,
+        &rubric_path,
+        &calib_path,
+        &[
+            "weight_correctness".to_string(),
+            "pass_threshold".to_string(),
+        ],
+        "verdict",
+        "pass",
+        &CalibrateMultiOptions {
+            held_out: Some(test_path.clone()),
+            fail_on_overlap: true,
+            restarts: 2,
+            max_iters: 20,
+            ..CalibrateMultiOptions::default()
+        },
+    )
+    .unwrap();
+    let mm = multi.as_obj().unwrap();
+    assert_eq!(
+        mm.get("schema").unwrap().as_str().unwrap(),
+        CALIBRATE_MULTI_SCHEMA_V1
+    );
+    assert!(!mm.get("scope_label").unwrap().as_str().unwrap().is_empty());
+    assert_eq!(
+        mm.get("leakage_check")
+            .unwrap()
+            .as_obj()
+            .unwrap()
+            .get("status")
+            .unwrap()
+            .as_str()
+            .unwrap(),
+        "clean"
+    );
+
+    // 4. Unified `why` and zero-JS/CSP `viz`
+    let why = explain_why(
+        &bin,
+        &rubric_path,
+        &WhyOptions {
+            output: "verdict".to_string(),
+            target: Some("verdict == fail".to_string()),
+            noise_radius: Some("10".to_string()),
+            ..WhyOptions::default()
+        },
+    )
+    .unwrap();
+    let wm = why.as_obj().unwrap();
+    assert_eq!(wm.get("schema").unwrap().as_str().unwrap(), WHY_SCHEMA_V1);
+    assert_eq!(
+        wm.get("epistemic_status").unwrap().as_str().unwrap(),
+        "determined"
+    );
+
+    let html = render_viz_html(
+        &bin,
+        &ensemble_path,
+        &VizOptions {
+            output: "verdict".to_string(),
+            axis_x: Some("anomaly_score".to_string()),
+            axis_y: Some("burst_count".to_string()),
+            ..VizOptions::default()
+        },
+    )
+    .unwrap();
+    assert!(html.contains("default-src 'none'"));
+    assert!(!html.contains("<script"));
+    assert!(html.contains("<svg "));
+    assert!(html.contains("Joint-Only Verdicts"));
+    assert!(html.contains("<code>block</code>"));
+
+    // 5. Zero-dependency MCP JSON-RPC 2.0 server round-trip
+    let server = McpServer::new(Some(&bin));
+    let init_resp = parse_json(
+        &server
+            .handle_line(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#)
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        init_resp
+            .as_obj()
+            .unwrap()
+            .get("result")
+            .unwrap()
+            .as_obj()
+            .unwrap()
+            .get("protocolVersion")
+            .unwrap()
+            .as_str()
+            .unwrap(),
+        MCP_PROTOCOL_VERSION
+    );
+    let list_resp = parse_json(
+        &server
+            .handle_line(r#"{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}"#)
+            .unwrap(),
+    )
+    .unwrap();
+    let tools = list_resp
+        .as_obj()
+        .unwrap()
+        .get("result")
+        .unwrap()
+        .as_obj()
+        .unwrap()
+        .get("tools")
+        .unwrap()
+        .as_arr()
+        .unwrap();
+    assert_eq!(tools.len(), 9);
+
+    let call_req = format!(
+        r#"{{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{{"name":"ml.audit_ensemble","arguments":{{"spec_path":"{}","axis_x":"anomaly_score","axis_y":"burst_count"}}}}}}"#,
+        ensemble_path.to_string_lossy()
+    );
+    let call_resp = parse_json(&server.handle_line(&call_req).unwrap()).unwrap();
+    let structured = call_resp
+        .as_obj()
+        .unwrap()
+        .get("result")
+        .unwrap()
+        .as_obj()
+        .unwrap()
+        .get("structuredContent")
+        .unwrap()
+        .as_obj()
+        .unwrap();
+    assert_eq!(
+        structured
+            .get("joint_only_verdicts")
+            .unwrap()
+            .as_arr()
+            .unwrap()[0]
+            .as_str()
+            .unwrap(),
+        "block"
+    );
+}
+
+#[test]
+fn ensemble_enforce_ranges_preserves_hard_overrides_and_oob_semantics() {
+    let bin = find_graphula_bin();
+    let raw = r#"{
+        "schema": "graphula.ml.ensemble/v1",
+        "id": "range-override-parity",
+        "objective": "binary",
+        "classes": ["allow", "block"],
+        "base": ["-1"],
+        "margin": "0",
+        "enforce_training_ranges": true,
+        "features": [
+            {"name": "x", "min": "0", "max": "100", "default": "30"},
+            {"name": "y", "min": "0", "max": "100", "default": "30"},
+            {"name": "z", "min": "0", "max": "100", "default": "30"}
+        ],
+        "circumstances": [
+            {"name": "policy_override", "values": ["none", "blocklist", "out_of_region"], "default": "none"}
+        ],
+        "overrides": [
+            {"name": "oos", "circumstance": "policy_override", "value": "out_of_region", "outside_scope": true},
+            {"name": "blk", "circumstance": "policy_override", "value": "blocklist", "verdict": "block"}
+        ],
+        "trees": [
+            {"id": "t0", "class_index": 0, "nodes": [
+                {"feature": "x", "cmp": "<=", "threshold": "50", "left": 1, "right": 2},
+                {"leaf": true, "value": "0"},
+                {"leaf": true, "value": "2"}
+            ]}
+        ]
+    }"#;
+    let spec = parse_ensemble_spec(&parse_json(raw).unwrap()).unwrap();
+    let compiled = compile_ensemble_to_graphula_v1(&spec);
+    let tmp_dir = std::env::temp_dir().join(format!("graphula-ml-range-ov-{}", std::process::id()));
+    let _ = fs::create_dir_all(&tmp_dir);
+    let gpath = tmp_dir.join("range_ov_graph.json");
+    fs::write(&gpath, compiled.to_json_string()).unwrap();
+
+    // Helper: run `graphula eval` and return (status, value_or_empty) for node `verdict`
+    let eval_verdict = |extra_args: &[&str]| -> (String, String) {
+        let mut args = vec![
+            "eval".to_string(),
+            gpath.to_string_lossy().into_owned(),
+            "--json".to_string(),
+        ];
+        for a in extra_args {
+            args.push((*a).to_string());
+        }
+        let out = run_graphula_json(&bin, &args).unwrap();
+        let node = out.as_obj().unwrap()["outputs"].as_obj().unwrap()["verdict"]
+            .as_obj()
+            .unwrap();
+        let st = node["status"].as_str().unwrap().to_string();
+        let val = node
+            .get("sym")
+            .or_else(|| node.get("value"))
+            .and_then(|v| v.as_str().ok())
+            .unwrap_or("")
+            .to_string();
+        (st, val)
+    };
+
+    // 1. Hard safety override (blocklist) MUST hold even with missing OR out-of-range features!
+    assert_eq!(
+        eval_verdict(&[
+            "--circumstance",
+            "policy_override=blocklist",
+            "--param",
+            "x=missing"
+        ]),
+        ("determined".to_string(), "block".to_string())
+    );
+    assert_eq!(
+        eval_verdict(&[
+            "--circumstance",
+            "policy_override=blocklist",
+            "--param",
+            "x=150"
+        ]),
+        ("determined".to_string(), "block".to_string())
+    );
+
+    // 2. Without override: missing -> unresolved, OOB -> outsideScope
+    assert_eq!(
+        eval_verdict(&["--param", "x=missing"]).0,
+        "unresolved".to_string()
+    );
+    assert_eq!(
+        eval_verdict(&["--param", "x=150"]).0,
+        "outsideScope".to_string()
+    );
+    assert_eq!(
+        eval_verdict(&["--circumstance", "policy_override=out_of_region"]).0,
+        "outsideScope".to_string()
+    );
+
+    // 3. Parity with eval_ensemble_exact on all cases
+    let mut circ_blk = BTreeMap::new();
+    circ_blk.insert("policy_override".to_string(), "blocklist".to_string());
+    let mut params_oob = BTreeMap::new();
+    params_oob.insert("x".to_string(), ExactRat::from_int(150));
+    params_oob.insert("y".to_string(), ExactRat::from_int(30));
+    params_oob.insert("z".to_string(), ExactRat::from_int(30));
+    assert_eq!(
+        eval_ensemble_exact(&spec, &params_oob, &circ_blk)
+            .unwrap()
+            .1,
+        "block"
+    );
+    assert_eq!(
+        eval_ensemble_exact(&spec, &BTreeMap::new(), &circ_blk)
+            .unwrap()
+            .1,
+        "block"
+    );
+    assert_eq!(
+        eval_ensemble_exact(&spec, &BTreeMap::new(), &BTreeMap::new())
+            .unwrap()
+            .1,
+        "<unresolved>"
+    );
+    assert_eq!(
+        eval_ensemble_exact(&spec, &params_oob, &BTreeMap::new())
+            .unwrap()
+            .1,
+        "<outside_scope>"
+    );
+
+    // 4. Parity with audit_ensemble_pairwise when fixed non-axis feature z is out-of-range
+    let pair_oob = audit_ensemble_pairwise(
+        &spec,
+        "x",
+        "y",
+        &[("z".to_string(), "150".to_string())],
+        &[],
+    )
+    .unwrap();
+    assert_eq!(
+        pair_oob.as_obj().unwrap()["override_verdict"]
+            .as_str()
+            .unwrap(),
+        "<outside_scope>"
+    );
+
+    let _ = fs::remove_dir_all(&tmp_dir);
+}
+
+#[test]
+fn viz_renders_exact_numeric_formulas_and_enforces_axis_guards() {
+    let root = workspace_root();
+    let bin = find_graphula_bin();
+    let rubric_path = root.join("fixtures/rlvr_code_reward.json");
+    let ensemble_path = root.join("fixtures/risk_ensemble.json");
+
+    // Numeric output `reward_score` must render real affine `expr` formulas, NOT literal "determined"
+    let html = render_viz_html(
+        &bin,
+        &rubric_path,
+        &VizOptions {
+            output: "reward_score".to_string(),
+            sweep_axis: Some("correctness_score".to_string()),
+            ..VizOptions::default()
+        },
+    )
+    .unwrap();
+    assert!(!html.contains("<td>determined</td>"));
+    assert!(
+        html.contains("correctness_score") && html.contains("Exact 1D Sweep"),
+        "expected numeric affine sweep formulas in HTML"
+    );
+
+    // Partial axis_x without axis_y fails closed
+    assert!(render_viz_html(
+        &bin,
+        &ensemble_path,
+        &VizOptions {
+            output: "verdict".to_string(),
+            axis_x: Some("anomaly_score".to_string()),
+            axis_y: None,
+            ..VizOptions::default()
+        }
+    )
+    .is_err());
+
+    // Undeclared sweep axis fails closed in both why and viz
+    assert!(render_viz_html(
+        &bin,
+        &rubric_path,
+        &VizOptions {
+            output: "verdict".to_string(),
+            sweep_axis: Some("nonexistent_axis".to_string()),
+            ..VizOptions::default()
+        }
+    )
+    .is_err());
+    assert!(explain_why(
+        &bin,
+        &rubric_path,
+        &WhyOptions {
+            output: "verdict".to_string(),
+            flip_axis: Some("nonexistent_axis".to_string()),
+            ..WhyOptions::default()
+        }
+    )
+    .is_err());
+}
+
+#[test]
+fn calibrate_fail_on_overlap_rejects_stdin_and_multiclass_marginal_conformal_work() {
+    let root = workspace_root();
+    let bin = find_graphula_bin();
+    let rubric_path = root.join("fixtures/rlvr_code_reward.json");
+    let calib_path = root.join("fixtures/rlvr_conformal_calib.jsonl");
+
+    // 1. --fail-on-overlap with stdin '-' must fail closed (never silently skip)
+    let stdin_err = calibrate_scores_with_options(
+        &bin,
+        &rubric_path,
+        std::path::Path::new("-"),
+        "weight_correctness",
+        "verdict",
+        "pass",
+        "f1",
+        &CalibrateOptions {
+            held_out: Some(calib_path.clone()),
+            fail_on_overlap: true,
+            ..CalibrateOptions::default()
+        },
+    );
+    assert!(stdin_err.is_err());
+    assert!(stdin_err.unwrap_err().contains("stdin"));
+
+    // 2. Multiclass & Regression ensembles compile cleanly and validate against graphula v0.2.0
+    let tmp_dir = std::env::temp_dir().join(format!("graphula-ml-mc-reg-{}", std::process::id()));
+    let _ = fs::create_dir_all(&tmp_dir);
+
+    let mc_raw = r#"{
+        "schema": "graphula.ml.ensemble/v1",
+        "id": "mc-test",
+        "objective": "multiclass",
+        "classes": ["low", "med", "high"],
+        "base": ["0", "0", "0"],
+        "features": [
+            {"name": "x", "min": "0", "max": "10", "default": "5"},
+            {"name": "y", "min": "0", "max": "10", "default": "5"}
+        ],
+        "trees": [
+            {"id": "t0", "class_index": 0, "nodes": [{"leaf": true, "value": "1"}]},
+            {"id": "t1", "class_index": 1, "nodes": [
+                {"feature": "x", "cmp": "<=", "threshold": "4", "left": 1, "right": 2},
+                {"leaf": true, "value": "0"},
+                {"leaf": true, "value": "2"}
+            ]},
+            {"id": "t2", "class_index": 2, "nodes": [
+                {"feature": "y", "cmp": "<=", "threshold": "7", "left": 1, "right": 2},
+                {"leaf": true, "value": "0"},
+                {"leaf": true, "value": "3"}
+            ]}
+        ]
+    }"#;
+    let mc_spec = parse_ensemble_spec(&parse_json(mc_raw).unwrap()).unwrap();
+    let mc_compiled = compile_ensemble_to_graphula_v1(&mc_spec);
+    let mc_path = tmp_dir.join("mc_graph.json");
+    fs::write(&mc_path, mc_compiled.to_json_string()).unwrap();
+    let mc_val = run_graphula_json(
+        &bin,
+        &[
+            "validate".to_string(),
+            mc_path.to_string_lossy().into_owned(),
+            "--json".to_string(),
+        ],
+    )
+    .unwrap();
+    assert!(mc_val.as_obj().unwrap()["valid"].as_bool().unwrap());
+    let mc_pair = audit_ensemble_pairwise(&mc_spec, "x", "y", &[], &[]).unwrap();
+    assert_eq!(
+        mc_pair.as_obj().unwrap()["nominal_verdict"]
+            .as_str()
+            .unwrap(),
+        "med"
+    );
+
+    // 3. Conformal marginal mode + small-sample all_included behavior
+    let small_calib = tmp_dir.join("small_calib.jsonl");
+    fs::write(
+        &small_calib,
+        concat!(
+            "{\"id\":\"s1\",\"params\":{\"correctness_score\":\"90\",\"style_score\":\"80\"},\"expected\":{\"verdict\":\"pass\"}}\n",
+            "{\"id\":\"s2\",\"params\":{\"correctness_score\":\"20\",\"style_score\":\"30\"},\"expected\":{\"verdict\":\"fail\"}}\n"
+        ),
+    )
+    .unwrap();
+    let marg = run_conformal(
+        &bin,
+        &rubric_path,
+        &small_calib,
+        None,
+        &ConformalOptions {
+            score_node: "reward_score".to_string(),
+            label_node: "verdict".to_string(),
+            negative_class: "fail".to_string(),
+            positive_class: "pass".to_string(),
+            alpha: "1/10".to_string(),
+            mode: ConformalMode::Marginal,
+            strict_missing: false,
+            fail_on_overlap: false,
+        },
+    )
+    .unwrap();
+    let thrs = marg.as_obj().unwrap()["thresholds"].as_arr().unwrap();
+    assert_eq!(thrs.len(), 2);
+    assert!(thrs[0].as_obj().unwrap()["all_included"].as_bool().unwrap());
+
+    let _ = fs::remove_dir_all(&tmp_dir);
+}
+
+#[test]
+fn verify_policy_synthesizes_cliff_signoff_cards_and_structured_repair_diagnostics() {
+    let root = workspace_root();
+    let bin = find_graphula_bin();
+    let rubric_path = root.join("fixtures/rlvr_code_reward.json");
+
+    // 1. Valid rubric produces ready_for_signoff + concrete cliff signoff cards with exact pairs
+    let ok_rep = verify_policy_file(
+        &bin,
+        &rubric_path,
+        &PolicyVerifyOptions {
+            output: Some("verdict".to_string()),
+            ..PolicyVerifyOptions::default()
+        },
+    )
+    .unwrap();
+    let om = ok_rep.as_obj().unwrap();
+    assert_eq!(om["schema"].as_str().unwrap(), POLICY_SIGNOFF_SCHEMA_V1);
+    assert_eq!(om["status"].as_str().unwrap(), "ready_for_signoff");
+    assert!(om["valid"].as_bool().unwrap());
+    let cards = om["signoff_cards"].as_arr().unwrap();
+    assert_eq!(cards.len(), 8);
+    let first = cards[0].as_obj().unwrap();
+    assert!(first["question"].as_str().unwrap().contains("flips from"));
+    let pair = first["concrete_pair"].as_obj().unwrap();
+    assert!(!pair["below_at_exact"].as_str().unwrap().is_empty());
+    assert!(!pair["above_at_exact"].as_str().unwrap().is_empty());
+
+    // 2. --require-citations fails closed on uncited raw graphula/v1 and passes when cited
+    let uncited_graph = r#"{
+        "schema": "graphula/v1",
+        "id": "uncited-refund-policy",
+        "title": "Uncited Refund Policy",
+        "description": "Test policy without citations",
+        "domain": "policy",
+        "params": [
+            {"name": "amount_usd", "unit": "usd", "min": "0", "max": "1000", "default": "200"}
+        ],
+        "circumstances": [],
+        "nodes": [
+            {
+                "id": "verdict",
+                "description": "Refund approval decision",
+                "expr": {
+                    "op": "when",
+                    "label": "missing_amount",
+                    "cond": {"op": "param_missing", "name": "amount_usd"},
+                    "then": {"op": "unresolved", "missing": "amount_usd"},
+                    "else": {
+                        "op": "when",
+                        "label": "auto_approve",
+                        "cond": {"op": "cmp", "cmp": "<=", "lhs": {"op": "param", "name": "amount_usd"}, "rhs": {"op": "const", "value": "500"}},
+                        "then": {"op": "sym", "value": "approve"},
+                        "else": {"op": "sym", "value": "review"}
+                    }
+                }
+            }
+        ]
+    }"#;
+    let uncited_err = verify_policy_json_str(
+        &bin,
+        uncited_graph,
+        &PolicyVerifyOptions {
+            output: Some("verdict".to_string()),
+            require_citations: true,
+            ..PolicyVerifyOptions::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        uncited_err.as_obj().unwrap()["status"].as_str().unwrap(),
+        "needs_repair"
+    );
+
+    let cited_graph = uncited_graph.replace(
+        r#""description": "Refund approval decision","#,
+        r#""description": "Refund approval decision", "citations": ["Policy §3.2: refunds up to $500 are auto-approved; above $500 require review."],"#,
+    );
+    let cited_rep = verify_policy_json_str(
+        &bin,
+        &cited_graph,
+        &PolicyVerifyOptions {
+            output: Some("verdict".to_string()),
+            require_citations: true,
+            strict_missing_guards: true,
+            ..PolicyVerifyOptions::default()
+        },
+    )
+    .unwrap();
+    let cm = cited_rep.as_obj().unwrap();
+    assert_eq!(
+        cm["status"].as_str().unwrap(),
+        "ready_for_signoff",
+        "unexpected repair diagnostics: {}",
+        cited_rep.to_json_string()
+    );
+    assert_eq!(cm["signoff_card_count"].as_i128().unwrap(), 1);
+    let c0 = cm["signoff_cards"].as_arr().unwrap()[0].as_obj().unwrap();
+    assert_eq!(c0["cliff_at_exact"].as_str().unwrap(), "500");
+    assert_eq!(c0["from_value"].as_str().unwrap(), "approve");
+    assert_eq!(c0["to_value"].as_str().unwrap(), "review");
+    assert!(c0["citations"].as_arr().unwrap()[0]
+        .as_str()
+        .unwrap()
+        .contains("Policy §3.2"));
+
+    // 3. Inline MCP ml.verify_policy returns structured needs_repair diagnostics on bad float draft
+    let server = McpServer::new(Some(&bin));
+    let mcp_req = r#"{"jsonrpc":"2.0","id":99,"method":"tools/call","params":{"name":"ml.verify_policy","arguments":{"spec_json":"{\"schema\":\"graphula.ml.tree/v1\",\"id\":\"bad\",\"features\":[{\"name\":\"x\",\"min\":0,\"max\":10,\"default\":5}],\"root\":{\"feature\":\"x\",\"cmp\":\"<=\",\"threshold\":5.5,\"left\":{\"leaf\":\"a\"},\"right\":{\"leaf\":\"b\"}}}"}}}"#;
+    let mcp_resp = parse_json(&server.handle_line(mcp_req).unwrap()).unwrap();
+    let sc = mcp_resp.as_obj().unwrap()["result"].as_obj().unwrap()["structuredContent"]
+        .as_obj()
+        .unwrap();
+    assert_eq!(sc["status"].as_str().unwrap(), "needs_repair");
+    assert!(!sc["valid"].as_bool().unwrap());
+    let d0 = sc["repair_diagnostics"].as_arr().unwrap()[0]
+        .as_obj()
+        .unwrap();
+    assert_eq!(d0["code"].as_str().unwrap(), "compile_or_schema_error");
+    assert!(d0["hint"].as_str().unwrap().contains("exact decimal"));
 }

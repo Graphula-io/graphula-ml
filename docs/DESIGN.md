@@ -1,6 +1,6 @@
 # Graphula-ML — Design Document
 
-Status: `v0.1.0-alpha.0` (M0–M1 implemented and verified locally; M2 planned).
+Status: `v0.1.0-alpha.0` (M0–M3 implemented and verified locally; see also [docs/design/m2-m3-ensemble-conformal-viz.md](design/m2-m3-ensemble-conformal-viz.md)).
 
 ## 1. Problem Statement
 
@@ -78,7 +78,7 @@ Floating-point rounding in thresholds (`0.1 + 0.2 != 0.3`) causes silent boundar
 | ID | Assumption | Challenge / Mitigation | Status |
 |---|---|---|---|
 | **A1** | Calling `graphula` per row in `mine-boundary` is fast enough for evaluation datasets | Verified on 12-row RLVR fixture (`< 0.1s` total in Rust & Go tests). For 10k+ row batch mining, a future `graphula` batch-flip mode or streaming stdin protocol will avoid per-row process spawn overhead. | Open (tracked for M2) |
-| **A2** | Single-tree compilation covers tabular classifiers | Many production tabular models are additive GBDT/XGBoost ensembles (`sum` over `K` trees). Compiling ensembles naively multiplies regime counts exponentially unless pruned per axis. | Planned (`M2`) |
+| **A2** | Single-tree compilation covers tabular classifiers | Implemented in M2 (`graphula.ml.ensemble/v1`, `import-xgboost`, `import-lightgbm`, `compile-ensemble`, `audit-ensemble`): balanced binary-tree `add` folding keeps DAG depth `O(log T)`, uniform `10^-d` quantization bounds rational denominators and records exact worst-case error `(1 + rounds) / (2 * 10^d)`, and 2D pairwise auditing uses per-tree active-split pruning + exact 2D difference arrays. | Verified (`M2`) |
 | **A3** | Duck-typed `export_sklearn_tree` matches real `scikit-learn` `tree_` layouts | Tested against sklearn's `children_left`, `children_right`, `feature`, `threshold`, and `(1, n_classes)` `value` arrays; rational rounding uses shortest repr first, falling back to `limit_denominator(1_000_000)` only for scientific notation. | Verified on mock layout; real-sklearn CI optional |
 | **A4** | `pruned_zero_influence` from `rank-axes` is sound under overrides | Verified live on `rlvr_code_reward.json`: under `safety_status=policy_violation`, all 7 numeric parameters are reported `pruned_zero_influence`. | Verified (`M1`) |
 
@@ -89,6 +89,6 @@ Untrusted inputs are JSON specs and JSONL datasets. Mitigations:
 - Explicit argv arrays via `Command::new` (no shell interpolation) prevent command injection.
 - Fail-closed exact scalar validation rejects malformed strings and raw floats before passing files to `graphula`.
 
-## 10. Future Work (M2)
+## 10. M2 & M3 Architecture
 
-M2 introduces `graphula.ml.ensemble/v1` for bounded additive tree ensembles (XGBoost / LightGBM JSON dumps), per-axis active-split pruning before emitting `graphula/v1`, and pairwise interaction audits. Its acceptance gate (`hack/acceptance/m2.sh`) intentionally fails with `GRAPHULA-ML-SKELETON` until implemented.
+M2 (`ensemble.rs`) and M3 (`overlap.rs`, `conformal.rs`, `report.rs`, `mcp.rs`, plus `calibrate_multi` in `driver.rs`) extend the exact process-boundary design without adding any external Rust, Go, or Python dependencies. Full design details, quantization bounds, difference-array complexity, and MCP tool schemas are documented in [docs/design/m2-m3-ensemble-conformal-viz.md](design/m2-m3-ensemble-conformal-viz.md).

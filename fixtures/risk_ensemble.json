@@ -1,0 +1,116 @@
+{
+  "schema": "graphula.ml.ensemble/v1",
+  "id": "risk-and-ensemble",
+  "title": "Synthetic 2-Tree Risk Ensemble with Pairwise AND Synergy and Hard Override",
+  "description": "Clean-room additive tree ensemble demonstrating exact 2D joint-only interaction (block requires both high anomaly_score and high burst_count) and hard override pruning.",
+  "objective": "binary",
+  "classes": ["allow", "block"],
+  "base": ["-1"],
+  "margin": "0",
+  "margin_min": "-5",
+  "margin_max": "5",
+  "enforce_training_ranges": false,
+  "features": [
+    {
+      "name": "anomaly_score",
+      "unit": "score",
+      "min": "0",
+      "max": "100",
+      "default": "30",
+      "monotone": 1
+    },
+    {
+      "name": "burst_count",
+      "unit": "count",
+      "min": "0",
+      "max": "40",
+      "default": "5",
+      "monotone": 1
+    },
+    {
+      "name": "account_age_days",
+      "unit": "days",
+      "min": "0",
+      "max": "365",
+      "default": "180",
+      "monotone": -1
+    }
+  ],
+  "circumstances": [
+    {
+      "name": "policy_override",
+      "values": ["none", "allowlist", "blocklist", "ungraded"],
+      "default": "none"
+    }
+  ],
+  "overrides": [
+    {
+      "name": "ungraded_oos",
+      "circumstance": "policy_override",
+      "value": "ungraded",
+      "outside_scope": true
+    },
+    {
+      "name": "hard_blocklist",
+      "circumstance": "policy_override",
+      "value": "blocklist",
+      "verdict": "block"
+    },
+    {
+      "name": "hard_allowlist",
+      "circumstance": "policy_override",
+      "value": "allowlist",
+      "verdict": "allow"
+    }
+  ],
+  "trees": [
+    {
+      "id": "t0_anomaly",
+      "class_index": 0,
+      "nodes": [
+        {
+          "feature": "anomaly_score",
+          "cmp": "<=",
+          "threshold": "60",
+          "left": 1,
+          "right": 2,
+          "default_left": true
+        },
+        { "leaf": true, "value": "0" },
+        { "leaf": true, "value": "3/4" }
+      ]
+    },
+    {
+      "id": "t1_burst",
+      "class_index": 0,
+      "nodes": [
+        {
+          "feature": "burst_count",
+          "cmp": "<=",
+          "threshold": "15",
+          "left": 1,
+          "right": 2,
+          "default_left": true
+        },
+        { "leaf": true, "value": "0" },
+        { "leaf": true, "value": "3/4" }
+      ]
+    },
+    {
+      "id": "t2_age",
+      "class_index": 0,
+      "nodes": [
+        {
+          "feature": "account_age_days",
+          "cmp": "<=",
+          "threshold": "30",
+          "left": 1,
+          "right": 2,
+          "default_left": false
+        },
+        { "leaf": true, "value": "1/5" },
+        { "leaf": true, "value": "0" }
+      ]
+    }
+  ]
+}

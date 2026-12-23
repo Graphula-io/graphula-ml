@@ -1,0 +1,29 @@
+{
+  "circumstances": [
+    {
+      "name": "policy_override",
+      "values": ["none", "allowlist", "blocklist", "out_of_region"],
+      "default": "none"
+    }
+  ],
+  "overrides": [
+    {
+      "name": "out_of_region_oos",
+      "circumstance": "policy_override",
+      "value": "out_of_region",
+      "outside_scope": true
+    },
+    {
+      "name": "hard_blocklist",
+      "circumstance": "policy_override",
+      "value": "blocklist",
+      "verdict": "block"
+    },
+    {
+      "name": "hard_allowlist",
+      "circumstance": "policy_override",
+      "value": "allowlist",
+      "verdict": "allow"
+    }
+  ]
+}

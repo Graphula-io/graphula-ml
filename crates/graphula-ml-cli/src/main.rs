@@ -4,11 +4,20 @@ use std::io::{self, ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::process;
 
+use graphula_ml_core::conformal::{run_conformal, ConformalMode, ConformalOptions};
 use graphula_ml_core::driver::{
-    audit_reward, calibrate_scores_with_options, mine_boundary, resolve_graphula_bin,
-    CalibrateOptions,
+    audit_reward, calibrate_multi, calibrate_scores_with_options, mine_boundary,
+    resolve_graphula_bin, CalibrateMultiOptions, CalibrateOptions,
+};
+use graphula_ml_core::ensemble::{
+    audit_ensemble_pairwise, compile_ensemble_to_graphula_v1, ensemble_to_json,
+    import_lightgbm_model, import_xgboost_model, parse_circumstances_and_overrides,
+    parse_ensemble_spec, GbdtImportOptions, DEFAULT_GBDT_SCALE_DECIMALS, ENSEMBLE_SCHEMA_V1,
 };
 use graphula_ml_core::json::{parse_json, JsonValue};
+use graphula_ml_core::mcp::McpServer;
+use graphula_ml_core::policy_verify::{verify_policy_file, PolicyVerifyOptions};
+use graphula_ml_core::report::{explain_why, render_viz_html, VizOptions, WhyOptions};
 use graphula_ml_core::rubric::{
     compile_rubric_to_graphula_v1, parse_rubric_spec, RUBRIC_SCHEMA_V1,
 };
@@ -22,23 +31,36 @@ use graphula_ml_core::VERSION;
 fn usage() {
     let _ = writeln!(
         io::stderr(),
-        "graphula-ml {} — exact ML/LLM reward auditing, tree compilation, boundary mining, calibration, uncertainty & trial gating via Graphula\n\
+        "graphula-ml {} — exact ML/LLM reward auditing, tree/ensemble compilation, boundary mining, calibration, conformal triage, uncertainty, viz, MCP & trial gating via Graphula\n\
          \n\
          Usage:\n\
            graphula-ml version\n\
            graphula-ml compile-tree <tree.json> [--out <graph.json>]\n\
            graphula-ml compile-rubric <rubric.json> [--out <graph.json>]\n\
-           graphula-ml audit-reward <rubric-or-graph.json> [--param k=v]... [--circumstance k=v]... [--output id]... [--graphula-bin path] [--json]\n\
-           graphula-ml mine-boundary <rubric-or-tree-or-graph.json> --input <rows.jsonl> --axis <param> --output <node> --target <expr> [--step val] [--graphula-bin path] [--json]\n\
-           graphula-ml calibrate <rubric-or-graph.json> --input <labeled.jsonl> --param <axis> --output <node> --positive <label>\n\
+           graphula-ml compile-ensemble <ensemble.json> [--out <graph.json>]\n\
+           graphula-ml import-xgboost <xgb_model.json> [--id name] [--title text] [--scale-decimals 6] [--margin q] [--enforce-ranges] [--overrides policy.json] [--out <ensemble.json>]\n\
+           graphula-ml import-lightgbm <lgbm_model.json> [--id name] [--title text] [--scale-decimals 6] [--margin q] [--enforce-ranges] [--overrides policy.json] [--out <ensemble.json>]\n\
+           graphula-ml audit-ensemble <ensemble.json> --axis-x <feat> --axis-y <feat> [--param k=v]... [--circumstance k=v]... [--json]\n\
+           graphula-ml audit-reward <spec.json> [--param k=v]... [--circumstance k=v]... [--output id]... [--graphula-bin path] [--json]\n\
+           graphula-ml mine-boundary <spec.json> --input <rows.jsonl> --axis <param> --output <node> --target <expr> [--step val] [--graphula-bin path] [--json]\n\
+           graphula-ml calibrate <spec.json> --input <labeled.jsonl> --param <axis> --output <node> --positive <label>\n\
                                  [--objective f1|cost|recall|precision|accuracy] [--min-margin q] [--held-out file.jsonl]\n\
-                                 [--folds k] [--max-fpr q] [--min-precision q] [--min-recall q] [--strict-missing] [--graphula-bin path] [--json]\n\
-           graphula-ml uncertainty <rubric-or-tree-or-graph.json> --output <node>\n\
+                                 [--folds k] [--max-fpr q] [--min-precision q] [--min-recall q] [--strict-missing] [--fail-on-overlap] [--graphula-bin path] [--json]\n\
+           graphula-ml calibrate-multi <spec.json> --input <labeled.jsonl> --params <p1,p2,...> --output <node> --positive <label>\n\
+                                       [--objective f1|cost|recall|precision|accuracy] [--directions coordinate|coordinate+diagonal]\n\
+                                       [--restarts 3] [--seed 0] [--max-iters 50] [--min-margin q] [--held-out file.jsonl] [--strict-missing] [--fail-on-overlap] [--graphula-bin path] [--json]\n\
+           graphula-ml conformal <spec.json> --calib <calib.jsonl> --score-node <node> --negative <label> --positive <label>\n\
+                                 [--label-node verdict] [--alpha 1/10] [--mode class|marginal] [--test <test.jsonl>] [--strict-missing] [--fail-on-overlap] [--graphula-bin path] [--json]\n\
+           graphula-ml uncertainty <spec.json> --output <node>\n\
                                    (--axis p --at v --radius r | --dist dist.json | --axis-x px --at-x vx --radius-x rx --axis-y py --at-y vy --radius-y ry)\n\
                                    [--param k=v]... [--circumstance k=v]... [--strict-missing] [--graphula-bin path] [--json]\n\
+           graphula-ml why <spec.json> --output <node> [--param k=v]... [--circumstance k=v]... [--axis p] [--target expr] [--radius q] [--strict-missing] [--graphula-bin path] [--json]\n\
+           graphula-ml viz <spec.json> --output <node> [--out <report.html>] [--param k=v]... [--circumstance k=v]... [--axis p] [--axis-x px --axis-y py] [--strict-missing] [--graphula-bin path]\n\
+           graphula-ml verify-policy <spec.json> [--output <node>] [--param k=v]... [--circumstance k=v]... [--require-citations] [--strict-missing-guards] [--graphula-bin path] [--json]\n\
            graphula-ml trial-gate <incumbent.json> <candidate.json> --output <node>\n\
                                   [--safety-invariant circ=val=>verdict]... [--axis param] [--replay rows.jsonl] [--max-blast-radius q]\n\
-                                  [--trials paired.jsonl] [--max-capital q] [--min-discordant N] [--alpha q] [--graphula-bin path] [--json]",
+                                  [--trials paired.jsonl] [--max-capital q] [--min-discordant N] [--alpha q] [--graphula-bin path] [--json]\n\
+           graphula-ml mcp [--graphula-bin path]",
         VERSION
     );
 }
@@ -90,8 +112,12 @@ fn run(args: &[String]) -> Result<(), String> {
             let _ = write_line(
                 &mut stdout,
                 &format!(
-                    "graphula-ml {} (schemas: {}, {} -> {})",
-                    VERSION, TREE_SCHEMA_V1, RUBRIC_SCHEMA_V1, GRAPHULA_SCHEMA_V1
+                    "graphula-ml {} (schemas: {}, {}, {} -> {})",
+                    VERSION,
+                    TREE_SCHEMA_V1,
+                    RUBRIC_SCHEMA_V1,
+                    ENSEMBLE_SCHEMA_V1,
+                    GRAPHULA_SCHEMA_V1
                 ),
             )?;
             Ok(())
@@ -373,6 +399,7 @@ fn run(args: &[String]) -> Result<(), String> {
                             Some(args.get(i).ok_or("--min-recall requires scalar")?.clone());
                     }
                     "--strict-missing" => opts.strict_missing = true,
+                    "--fail-on-overlap" => opts.fail_on_overlap = true,
                     "--graphula-bin" => {
                         i += 1;
                         bin_override =
@@ -655,6 +682,603 @@ fn run(args: &[String]) -> Result<(), String> {
                 print_trial_gate_human(&mut stdout, &rep)?;
             }
             Ok(())
+        }
+        "compile-ensemble" => {
+            if args.len() < 2 || is_help_flag(&args[1]) {
+                if args.get(1).map(|s| is_help_flag(s)).unwrap_or(false) {
+                    usage();
+                    return Ok(());
+                }
+                return Err("compile-ensemble requires <ensemble.json>".to_string());
+            }
+            let input = &args[1];
+            let mut out_path: Option<String> = None;
+            let mut i = 2;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--out" => {
+                        i += 1;
+                        out_path = Some(args.get(i).ok_or("--out requires path")?.clone());
+                    }
+                    "-h" | "--help" => {
+                        usage();
+                        return Ok(());
+                    }
+                    other => return Err(format!("unknown flag '{}'", other)),
+                }
+                i += 1;
+            }
+            let raw = fs::read_to_string(input).map_err(|e| format!("read error: {}", e))?;
+            let val = parse_json(&raw).map_err(|e| e.0)?;
+            let spec = parse_ensemble_spec(&val).map_err(|e| e.0)?;
+            let compiled = compile_ensemble_to_graphula_v1(&spec);
+            write_or_print(out_path.as_deref(), &compiled.to_json_string())
+        }
+        "import-xgboost" | "import-lightgbm" => {
+            let cmd = args[0].as_str();
+            let is_xgb = cmd == "import-xgboost";
+            if args.len() < 2 || is_help_flag(&args[1]) {
+                if args.get(1).map(|s| is_help_flag(s)).unwrap_or(false) {
+                    usage();
+                    return Ok(());
+                }
+                return Err(format!("{} requires <model.json>", cmd));
+            }
+            let input = &args[1];
+            let mut opts = GbdtImportOptions {
+                scale_decimals: DEFAULT_GBDT_SCALE_DECIMALS,
+                ..Default::default()
+            };
+            let mut overrides_path: Option<String> = None;
+            let mut out_path: Option<String> = None;
+            let mut i = 2;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--id" => {
+                        i += 1;
+                        opts.id = Some(args.get(i).ok_or("--id requires string")?.clone());
+                    }
+                    "--title" => {
+                        i += 1;
+                        opts.title = Some(args.get(i).ok_or("--title requires string")?.clone());
+                    }
+                    "--scale-decimals" => {
+                        i += 1;
+                        let raw = args
+                            .get(i)
+                            .ok_or("--scale-decimals requires integer 1..=9")?;
+                        opts.scale_decimals = raw
+                            .parse()
+                            .map_err(|_| format!("invalid --scale-decimals '{}'", raw))?;
+                    }
+                    "--margin" => {
+                        i += 1;
+                        opts.margin = Some(args.get(i).ok_or("--margin requires scalar")?.clone());
+                    }
+                    "--enforce-ranges" => opts.enforce_training_ranges = true,
+                    "--overrides" => {
+                        i += 1;
+                        overrides_path =
+                            Some(args.get(i).ok_or("--overrides requires path")?.clone());
+                    }
+                    "--out" => {
+                        i += 1;
+                        out_path = Some(args.get(i).ok_or("--out requires path")?.clone());
+                    }
+                    "-h" | "--help" => {
+                        usage();
+                        return Ok(());
+                    }
+                    other => return Err(format!("unknown flag '{}'", other)),
+                }
+                i += 1;
+            }
+            if let Some(ref op) = overrides_path {
+                let raw_ov =
+                    fs::read_to_string(op).map_err(|e| format!("read overrides error: {}", e))?;
+                let val_ov = parse_json(&raw_ov).map_err(|e| e.0)?;
+                let om = val_ov.as_obj().map_err(|e| e.0)?;
+                let (circs, ovs) = parse_circumstances_and_overrides(om).map_err(|e| e.0)?;
+                opts.circumstances = circs;
+                opts.overrides = ovs;
+            }
+            let raw = fs::read_to_string(input).map_err(|e| format!("read error: {}", e))?;
+            let val = parse_json(&raw).map_err(|e| e.0)?;
+            let spec = if is_xgb {
+                import_xgboost_model(&val, &opts).map_err(|e| e.0)?
+            } else {
+                import_lightgbm_model(&val, &opts).map_err(|e| e.0)?
+            };
+            let out_json = ensemble_to_json(&spec);
+            write_or_print(out_path.as_deref(), &out_json.to_json_string())
+        }
+        "audit-ensemble" => {
+            if args.len() < 2 || is_help_flag(&args[1]) {
+                if args.get(1).map(|s| is_help_flag(s)).unwrap_or(false) {
+                    usage();
+                    return Ok(());
+                }
+                return Err("audit-ensemble requires <ensemble.json>".to_string());
+            }
+            let input = &args[1];
+            let mut axis_x: Option<String> = None;
+            let mut axis_y: Option<String> = None;
+            let mut params = Vec::new();
+            let mut circumstances = Vec::new();
+            let mut as_json = false;
+            let mut i = 2;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--axis-x" => {
+                        i += 1;
+                        axis_x = Some(args.get(i).ok_or("--axis-x requires name")?.clone());
+                    }
+                    "--axis-y" => {
+                        i += 1;
+                        axis_y = Some(args.get(i).ok_or("--axis-y requires name")?.clone());
+                    }
+                    "--param" => {
+                        i += 1;
+                        params.push(parse_kv(args.get(i).ok_or("--param requires k=v")?)?);
+                    }
+                    "--circumstance" => {
+                        i += 1;
+                        circumstances
+                            .push(parse_kv(args.get(i).ok_or("--circumstance requires k=v")?)?);
+                    }
+                    "--json" => as_json = true,
+                    "-h" | "--help" => {
+                        usage();
+                        return Ok(());
+                    }
+                    other => return Err(format!("unknown flag '{}'", other)),
+                }
+                i += 1;
+            }
+            let ax = axis_x.ok_or("audit-ensemble requires --axis-x <feat>")?;
+            let ay = axis_y.ok_or("audit-ensemble requires --axis-y <feat>")?;
+            let raw = fs::read_to_string(input).map_err(|e| format!("read error: {}", e))?;
+            let val = parse_json(&raw).map_err(|e| e.0)?;
+            let spec = parse_ensemble_spec(&val).map_err(|e| e.0)?;
+            let rep = audit_ensemble_pairwise(&spec, &ax, &ay, &params, &circumstances)?;
+            let mut stdout = io::stdout().lock();
+            if as_json {
+                let _ = write_line(&mut stdout, &rep.to_json_string())?;
+            } else {
+                print_audit_ensemble_human(&mut stdout, &rep)?;
+            }
+            Ok(())
+        }
+        "calibrate-multi" => {
+            if args.len() < 2 || is_help_flag(&args[1]) {
+                if args.get(1).map(|s| is_help_flag(s)).unwrap_or(false) {
+                    usage();
+                    return Ok(());
+                }
+                return Err("calibrate-multi requires <spec.json>".to_string());
+            }
+            let input = Path::new(&args[1]);
+            let mut rows_path: Option<String> = None;
+            let mut params: Vec<String> = Vec::new();
+            let mut output_node: Option<String> = None;
+            let mut positive: Option<String> = None;
+            let mut opts = CalibrateMultiOptions::default();
+            let mut bin_override: Option<String> = None;
+            let mut as_json = false;
+            let mut i = 2;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--input" => {
+                        i += 1;
+                        rows_path = Some(args.get(i).ok_or("--input requires path")?.clone());
+                    }
+                    "--params" => {
+                        i += 1;
+                        let raw = args
+                            .get(i)
+                            .ok_or("--params requires comma-separated names")?;
+                        for p in raw.split(',') {
+                            let s = p.trim();
+                            if !s.is_empty() {
+                                params.push(s.to_string());
+                            }
+                        }
+                    }
+                    "--output" => {
+                        i += 1;
+                        output_node = Some(args.get(i).ok_or("--output requires node")?.clone());
+                    }
+                    "--positive" => {
+                        i += 1;
+                        positive = Some(args.get(i).ok_or("--positive requires label")?.clone());
+                    }
+                    "--objective" => {
+                        i += 1;
+                        opts.objective = args.get(i).ok_or("--objective requires metric")?.clone();
+                    }
+                    "--directions" => {
+                        i += 1;
+                        opts.directions = args
+                            .get(i)
+                            .ok_or("--directions requires coordinate|coordinate+diagonal")?
+                            .clone();
+                    }
+                    "--restarts" => {
+                        i += 1;
+                        let raw = args.get(i).ok_or("--restarts requires integer")?;
+                        opts.restarts = raw
+                            .parse()
+                            .map_err(|_| format!("invalid --restarts '{}'", raw))?;
+                    }
+                    "--seed" => {
+                        i += 1;
+                        let raw = args.get(i).ok_or("--seed requires integer")?;
+                        opts.seed = raw
+                            .parse()
+                            .map_err(|_| format!("invalid --seed '{}'", raw))?;
+                    }
+                    "--max-iters" => {
+                        i += 1;
+                        let raw = args.get(i).ok_or("--max-iters requires integer")?;
+                        opts.max_iters = raw
+                            .parse()
+                            .map_err(|_| format!("invalid --max-iters '{}'", raw))?;
+                    }
+                    "--min-margin" => {
+                        i += 1;
+                        opts.min_margin =
+                            Some(args.get(i).ok_or("--min-margin requires scalar")?.clone());
+                    }
+                    "--held-out" => {
+                        i += 1;
+                        opts.held_out = Some(PathBuf::from(
+                            args.get(i).ok_or("--held-out requires path")?,
+                        ));
+                    }
+                    "--strict-missing" => opts.strict_missing = true,
+                    "--fail-on-overlap" => opts.fail_on_overlap = true,
+                    "--graphula-bin" => {
+                        i += 1;
+                        bin_override =
+                            Some(args.get(i).ok_or("--graphula-bin requires path")?.clone());
+                    }
+                    "--json" => as_json = true,
+                    "-h" | "--help" => {
+                        usage();
+                        return Ok(());
+                    }
+                    other => return Err(format!("unknown flag '{}'", other)),
+                }
+                i += 1;
+            }
+            let rows = rows_path.ok_or("calibrate-multi requires --input <labeled.jsonl>")?;
+            let out_n = output_node.ok_or("calibrate-multi requires --output <node>")?;
+            let pos = positive.ok_or("calibrate-multi requires --positive <label>")?;
+            let bin = resolve_graphula_bin(bin_override.as_deref());
+            let rep = calibrate_multi(&bin, input, Path::new(&rows), &params, &out_n, &pos, &opts)?;
+            let mut stdout = io::stdout().lock();
+            if as_json {
+                let _ = write_line(&mut stdout, &rep.to_json_string())?;
+            } else {
+                print_calibrate_multi_human(&mut stdout, &rep)?;
+            }
+            Ok(())
+        }
+        "conformal" => {
+            if args.len() < 2 || is_help_flag(&args[1]) {
+                if args.get(1).map(|s| is_help_flag(s)).unwrap_or(false) {
+                    usage();
+                    return Ok(());
+                }
+                return Err("conformal requires <spec.json>".to_string());
+            }
+            let input = Path::new(&args[1]);
+            let mut calib_path: Option<String> = None;
+            let mut test_path: Option<PathBuf> = None;
+            let mut score_node: Option<String> = None;
+            let mut label_node = "verdict".to_string();
+            let mut negative_class: Option<String> = None;
+            let mut positive_class: Option<String> = None;
+            let mut alpha = "1/10".to_string();
+            let mut mode = ConformalMode::Class;
+            let mut strict_missing = false;
+            let mut fail_on_overlap = false;
+            let mut bin_override: Option<String> = None;
+            let mut as_json = false;
+            let mut i = 2;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--calib" => {
+                        i += 1;
+                        calib_path = Some(args.get(i).ok_or("--calib requires path")?.clone());
+                    }
+                    "--test" => {
+                        i += 1;
+                        test_path = Some(PathBuf::from(args.get(i).ok_or("--test requires path")?));
+                    }
+                    "--score-node" => {
+                        i += 1;
+                        score_node =
+                            Some(args.get(i).ok_or("--score-node requires node id")?.clone());
+                    }
+                    "--label-node" => {
+                        i += 1;
+                        label_node = args.get(i).ok_or("--label-node requires node id")?.clone();
+                    }
+                    "--negative" => {
+                        i += 1;
+                        negative_class = Some(
+                            args.get(i)
+                                .ok_or("--negative requires class label")?
+                                .clone(),
+                        );
+                    }
+                    "--positive" => {
+                        i += 1;
+                        positive_class = Some(
+                            args.get(i)
+                                .ok_or("--positive requires class label")?
+                                .clone(),
+                        );
+                    }
+                    "--alpha" => {
+                        i += 1;
+                        alpha = args.get(i).ok_or("--alpha requires exact scalar")?.clone();
+                    }
+                    "--mode" => {
+                        i += 1;
+                        mode = ConformalMode::parse(
+                            args.get(i).ok_or("--mode requires class|marginal")?,
+                        )?;
+                    }
+                    "--strict-missing" => strict_missing = true,
+                    "--fail-on-overlap" => fail_on_overlap = true,
+                    "--graphula-bin" => {
+                        i += 1;
+                        bin_override =
+                            Some(args.get(i).ok_or("--graphula-bin requires path")?.clone());
+                    }
+                    "--json" => as_json = true,
+                    "-h" | "--help" => {
+                        usage();
+                        return Ok(());
+                    }
+                    other => return Err(format!("unknown flag '{}'", other)),
+                }
+                i += 1;
+            }
+            let calib = calib_path.ok_or("conformal requires --calib <calib.jsonl>")?;
+            let snode = score_node.ok_or("conformal requires --score-node <node>")?;
+            let neg = negative_class.ok_or("conformal requires --negative <label>")?;
+            let pos = positive_class.ok_or("conformal requires --positive <label>")?;
+            let opts = ConformalOptions {
+                score_node: snode,
+                label_node,
+                negative_class: neg,
+                positive_class: pos,
+                alpha,
+                mode,
+                strict_missing,
+                fail_on_overlap,
+            };
+            let bin = resolve_graphula_bin(bin_override.as_deref());
+            let rep = run_conformal(&bin, input, Path::new(&calib), test_path.as_deref(), &opts)?;
+            let mut stdout = io::stdout().lock();
+            if as_json {
+                let _ = write_line(&mut stdout, &rep.to_json_string())?;
+            } else {
+                print_conformal_human(&mut stdout, &rep)?;
+            }
+            Ok(())
+        }
+        "verify-policy" => {
+            if args.len() < 2 || is_help_flag(&args[1]) {
+                if args.get(1).map(|s| is_help_flag(s)).unwrap_or(false) {
+                    usage();
+                    return Ok(());
+                }
+                return Err("verify-policy requires <spec.json>".to_string());
+            }
+            let input = Path::new(&args[1]);
+            let mut opts = PolicyVerifyOptions::default();
+            let mut bin_override: Option<String> = None;
+            let mut as_json = false;
+            let mut i = 2;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--output" => {
+                        i += 1;
+                        opts.output = Some(args.get(i).ok_or("--output requires node")?.clone());
+                    }
+                    "--param" => {
+                        i += 1;
+                        opts.params
+                            .push(parse_kv(args.get(i).ok_or("--param requires k=v")?)?);
+                    }
+                    "--circumstance" => {
+                        i += 1;
+                        opts.circumstances
+                            .push(parse_kv(args.get(i).ok_or("--circumstance requires k=v")?)?);
+                    }
+                    "--require-citations" => opts.require_citations = true,
+                    "--strict-missing-guards" => opts.strict_missing_guards = true,
+                    "--graphula-bin" => {
+                        i += 1;
+                        bin_override =
+                            Some(args.get(i).ok_or("--graphula-bin requires path")?.clone());
+                    }
+                    "--json" => as_json = true,
+                    "-h" | "--help" => {
+                        usage();
+                        return Ok(());
+                    }
+                    other => return Err(format!("unknown flag '{}'", other)),
+                }
+                i += 1;
+            }
+            let bin = resolve_graphula_bin(bin_override.as_deref());
+            let rep = verify_policy_file(&bin, input, &opts)?;
+            let mut stdout = io::stdout().lock();
+            if as_json {
+                let _ = write_line(&mut stdout, &rep.to_json_string())?;
+            } else {
+                print_verify_policy_human(&mut stdout, &rep)?;
+            }
+            Ok(())
+        }
+        "why" => {
+            if args.len() < 2 || is_help_flag(&args[1]) {
+                if args.get(1).map(|s| is_help_flag(s)).unwrap_or(false) {
+                    usage();
+                    return Ok(());
+                }
+                return Err("why requires <spec.json>".to_string());
+            }
+            let input = Path::new(&args[1]);
+            let mut opts = WhyOptions::default();
+            let mut bin_override: Option<String> = None;
+            let mut as_json = false;
+            let mut i = 2;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--output" => {
+                        i += 1;
+                        opts.output = args.get(i).ok_or("--output requires node")?.clone();
+                    }
+                    "--param" => {
+                        i += 1;
+                        opts.params
+                            .push(parse_kv(args.get(i).ok_or("--param requires k=v")?)?);
+                    }
+                    "--circumstance" => {
+                        i += 1;
+                        opts.circumstances
+                            .push(parse_kv(args.get(i).ok_or("--circumstance requires k=v")?)?);
+                    }
+                    "--axis" => {
+                        i += 1;
+                        opts.flip_axis = Some(args.get(i).ok_or("--axis requires name")?.clone());
+                    }
+                    "--target" => {
+                        i += 1;
+                        opts.target = Some(args.get(i).ok_or("--target requires expr")?.clone());
+                    }
+                    "--radius" => {
+                        i += 1;
+                        opts.noise_radius =
+                            Some(args.get(i).ok_or("--radius requires scalar")?.clone());
+                    }
+                    "--strict-missing" => opts.strict_missing = true,
+                    "--graphula-bin" => {
+                        i += 1;
+                        bin_override =
+                            Some(args.get(i).ok_or("--graphula-bin requires path")?.clone());
+                    }
+                    "--json" => as_json = true,
+                    "-h" | "--help" => {
+                        usage();
+                        return Ok(());
+                    }
+                    other => return Err(format!("unknown flag '{}'", other)),
+                }
+                i += 1;
+            }
+            let bin = resolve_graphula_bin(bin_override.as_deref());
+            let rep = explain_why(&bin, input, &opts)?;
+            let mut stdout = io::stdout().lock();
+            if as_json {
+                let _ = write_line(&mut stdout, &rep.to_json_string())?;
+            } else {
+                print_why_human(&mut stdout, &rep)?;
+            }
+            Ok(())
+        }
+        "viz" => {
+            if args.len() < 2 || is_help_flag(&args[1]) {
+                if args.get(1).map(|s| is_help_flag(s)).unwrap_or(false) {
+                    usage();
+                    return Ok(());
+                }
+                return Err("viz requires <spec.json>".to_string());
+            }
+            let input = Path::new(&args[1]);
+            let mut opts = VizOptions::default();
+            let mut out_path: Option<String> = None;
+            let mut bin_override: Option<String> = None;
+            let mut i = 2;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--output" => {
+                        i += 1;
+                        opts.output = args.get(i).ok_or("--output requires node")?.clone();
+                    }
+                    "--out" => {
+                        i += 1;
+                        out_path = Some(args.get(i).ok_or("--out requires html path")?.clone());
+                    }
+                    "--param" => {
+                        i += 1;
+                        opts.params
+                            .push(parse_kv(args.get(i).ok_or("--param requires k=v")?)?);
+                    }
+                    "--circumstance" => {
+                        i += 1;
+                        opts.circumstances
+                            .push(parse_kv(args.get(i).ok_or("--circumstance requires k=v")?)?);
+                    }
+                    "--axis" => {
+                        i += 1;
+                        opts.sweep_axis = Some(args.get(i).ok_or("--axis requires name")?.clone());
+                    }
+                    "--axis-x" => {
+                        i += 1;
+                        opts.axis_x = Some(args.get(i).ok_or("--axis-x requires name")?.clone());
+                    }
+                    "--axis-y" => {
+                        i += 1;
+                        opts.axis_y = Some(args.get(i).ok_or("--axis-y requires name")?.clone());
+                    }
+                    "--strict-missing" => opts.strict_missing = true,
+                    "--graphula-bin" => {
+                        i += 1;
+                        bin_override =
+                            Some(args.get(i).ok_or("--graphula-bin requires path")?.clone());
+                    }
+                    "-h" | "--help" => {
+                        usage();
+                        return Ok(());
+                    }
+                    other => return Err(format!("unknown flag '{}'", other)),
+                }
+                i += 1;
+            }
+            if opts.axis_x.is_some() != opts.axis_y.is_some() {
+                return Err("viz requires both --axis-x and --axis-y together".to_string());
+            }
+            let bin = resolve_graphula_bin(bin_override.as_deref());
+            let html = render_viz_html(&bin, input, &opts)?;
+            write_or_print(out_path.as_deref(), &html)
+        }
+        "mcp" => {
+            let mut bin_override: Option<String> = None;
+            let mut i = 1;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--graphula-bin" => {
+                        i += 1;
+                        bin_override =
+                            Some(args.get(i).ok_or("--graphula-bin requires path")?.clone());
+                    }
+                    "-h" | "--help" => {
+                        usage();
+                        return Ok(());
+                    }
+                    other => return Err(format!("unknown flag '{}'", other)),
+                }
+                i += 1;
+            }
+            let server = McpServer::new(bin_override.as_deref());
+            server.serve_stdio(io::stdin().lock(), io::stdout().lock())
         }
         other => Err(format!("unknown subcommand '{}'", other)),
     }
@@ -1018,6 +1642,234 @@ fn print_trial_gate_human(out: &mut impl Write, rep: &JsonValue) -> Result<(), S
                     return Ok(());
                 }
             }
+        }
+    }
+    Ok(())
+}
+
+fn print_audit_ensemble_human(out: &mut impl Write, rep: &JsonValue) -> Result<(), String> {
+    let Ok(m) = rep.as_obj() else {
+        return Ok(());
+    };
+    let gid = m
+        .get("graph_id")
+        .and_then(|v| v.as_str().ok())
+        .unwrap_or("");
+    let ax = m.get("axis_x").and_then(|v| v.as_str().ok()).unwrap_or("");
+    let ay = m.get("axis_y").and_then(|v| v.as_str().ok()).unwrap_or("");
+    let cells = m
+        .get("cell_count")
+        .and_then(|v| v.as_i128().ok())
+        .unwrap_or(0);
+    let edges = m
+        .get("flip_edges")
+        .and_then(|v| v.as_i128().ok())
+        .unwrap_or(0);
+    let pruned = m
+        .get("override_pruned")
+        .and_then(|v| v.as_bool().ok())
+        .unwrap_or(false);
+    let _ = write_line(
+        out,
+        &format!(
+            "Graphula-ML Pairwise Ensemble Audit — {} ({} x {}, cells={}, flip_edges={}, override_pruned={})",
+            gid, ax, ay, cells, edges, pruned
+        ),
+    )?;
+    if let Some(joint) = m.get("joint_only_verdicts").and_then(|v| v.as_arr().ok()) {
+        let names: Vec<&str> = joint.iter().filter_map(|v| v.as_str().ok()).collect();
+        let _ = write_line(
+            out,
+            &format!(
+                "  joint_only_verdicts: {}",
+                if names.is_empty() {
+                    "none".to_string()
+                } else {
+                    names.join(", ")
+                }
+            ),
+        )?;
+    }
+    Ok(())
+}
+
+fn print_calibrate_multi_human(out: &mut impl Write, rep: &JsonValue) -> Result<(), String> {
+    let Ok(m) = rep.as_obj() else {
+        return Ok(());
+    };
+    let gid = m
+        .get("graph_id")
+        .and_then(|v| v.as_str().ok())
+        .unwrap_or("");
+    let scope = m
+        .get("scope_label")
+        .and_then(|v| v.as_str().ok())
+        .unwrap_or("");
+    let _ = write_line(
+        out,
+        &format!("Graphula-ML Multi-Parameter Calibration — {}", gid),
+    )?;
+    let _ = write_line(out, &format!("  scope: {}", scope))?;
+    if let Some(dm) = m.get("descent").and_then(|v| v.as_obj().ok()) {
+        if let Some(fp) = dm.get("final_point") {
+            let _ = write_line(out, &format!("  final_point: {}", fp.to_json_string()))?;
+        }
+        if let Some(fe) = dm.get("final_eval").and_then(|v| v.as_obj().ok()) {
+            let f1 = fe.get("f1").and_then(|v| v.as_str().ok()).unwrap_or("n/a");
+            let _ = write_line(out, &format!("  final_f1: {}", f1))?;
+        }
+    }
+    Ok(())
+}
+
+fn print_conformal_human(out: &mut impl Write, rep: &JsonValue) -> Result<(), String> {
+    let Ok(m) = rep.as_obj() else {
+        return Ok(());
+    };
+    let gid = m
+        .get("graph_id")
+        .and_then(|v| v.as_str().ok())
+        .unwrap_or("");
+    let mode = m.get("mode").and_then(|v| v.as_str().ok()).unwrap_or("");
+    let alpha = m
+        .get("alpha_exact")
+        .and_then(|v| v.as_str().ok())
+        .unwrap_or("");
+    let prom = m
+        .get("promised_coverage_decimal")
+        .and_then(|v| v.as_str().ok())
+        .unwrap_or("");
+    let _ = write_line(
+        out,
+        &format!(
+            "Graphula-ML Exact Conformal — {} (mode={}, alpha={}, promised>={})",
+            gid, mode, alpha, prom
+        ),
+    )?;
+    if let Some(thrs) = m.get("thresholds").and_then(|v| v.as_arr().ok()) {
+        for t in thrs {
+            if let Ok(tm) = t.as_obj() {
+                let cls = tm.get("class").and_then(|v| v.as_str().ok()).unwrap_or("");
+                let cut = tm
+                    .get("score_cutoff_exact")
+                    .and_then(|v| v.as_str().ok())
+                    .unwrap_or("ALL");
+                let n = tm
+                    .get("calibration_rows")
+                    .and_then(|v| v.as_i128().ok())
+                    .unwrap_or(0);
+                let _ = write_line(
+                    out,
+                    &format!("  class={:<14} n={:<5} cutoff={}", cls, n, cut),
+                )?;
+            }
+        }
+    }
+    if let Some(lk) = m.get("leakage_check").and_then(|v| v.as_obj().ok()) {
+        let st = lk.get("status").and_then(|v| v.as_str().ok()).unwrap_or("");
+        let ov = lk
+            .get("exact_overlap_count")
+            .and_then(|v| v.as_i128().ok())
+            .unwrap_or(0);
+        let _ = write_line(out, &format!("  leakage_check: {} (overlap={})", st, ov))?;
+    }
+    Ok(())
+}
+
+fn print_why_human(out: &mut impl Write, rep: &JsonValue) -> Result<(), String> {
+    let Ok(m) = rep.as_obj() else {
+        return Ok(());
+    };
+    let gid = m
+        .get("graph_id")
+        .and_then(|v| v.as_str().ok())
+        .unwrap_or("");
+    let out_n = m.get("output").and_then(|v| v.as_str().ok()).unwrap_or("");
+    let val = m
+        .get("nominal_value")
+        .and_then(|v| v.as_str().ok())
+        .unwrap_or("-");
+    let st = m
+        .get("epistemic_status")
+        .and_then(|v| v.as_str().ok())
+        .unwrap_or("");
+    let _ = write_line(
+        out,
+        &format!(
+            "Graphula-ML Why — {} ({}={}, status={})",
+            gid, out_n, val, st
+        ),
+    )?;
+    if let Some(fa) = m.get("focus_axis").and_then(|v| v.as_str().ok()) {
+        let _ = write_line(out, &format!("  focus_axis: {}", fa))?;
+    }
+    if let Some(pr) = m
+        .get("pruned_zero_influence_axes")
+        .and_then(|v| v.as_arr().ok())
+    {
+        if !pr.is_empty() {
+            let names: Vec<&str> = pr.iter().filter_map(|v| v.as_str().ok()).collect();
+            let _ = write_line(
+                out,
+                &format!("  pruned_zero_influence_axes: {}", names.join(", ")),
+            )?;
+        }
+    }
+    Ok(())
+}
+
+fn print_verify_policy_human(out: &mut impl Write, rep: &JsonValue) -> Result<(), String> {
+    let m = rep.as_obj().map_err(|e| e.0)?;
+    let status = m.get("status").and_then(|v| v.as_str().ok()).unwrap_or("");
+    let gid = m
+        .get("graph_id")
+        .and_then(|v| v.as_str().ok())
+        .unwrap_or("<invalid>");
+    let cards = m
+        .get("signoff_cards")
+        .and_then(|v| v.as_arr().ok())
+        .map(|a| a.as_slice())
+        .unwrap_or(&[]);
+    let diags = m
+        .get("repair_diagnostics")
+        .and_then(|v| v.as_arr().ok())
+        .map(|a| a.as_slice())
+        .unwrap_or(&[]);
+    let _ = write_line(
+        out,
+        &format!(
+            "Graphula-ML Policy Verification — {} (status={}, signoff_cards={}, diagnostics={})",
+            gid,
+            status,
+            cards.len(),
+            diags.len()
+        ),
+    )?;
+    for d in diags {
+        if let Ok(dm) = d.as_obj() {
+            let sev = dm
+                .get("severity")
+                .and_then(|v| v.as_str().ok())
+                .unwrap_or("");
+            let code = dm.get("code").and_then(|v| v.as_str().ok()).unwrap_or("");
+            let msg = dm
+                .get("message")
+                .and_then(|v| v.as_str().ok())
+                .unwrap_or("");
+            let _ = write_line(out, &format!("  [{}] {}: {}", sev, code, msg))?;
+        }
+    }
+    for c in cards {
+        if let Ok(cm) = c.as_obj() {
+            let cid = cm
+                .get("card_id")
+                .and_then(|v| v.as_str().ok())
+                .unwrap_or("");
+            let q = cm
+                .get("question")
+                .and_then(|v| v.as_str().ok())
+                .unwrap_or("");
+            let _ = write_line(out, &format!("  {}: {}", cid, q))?;
         }
     }
     Ok(())
