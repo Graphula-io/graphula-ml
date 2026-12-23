@@ -18,13 +18,13 @@ fi
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
 
-echo "[M2] Importing netstar-labs/grove v2 model with hard policy overrides and range guards..."
-"$ML_BIN" import-grove "$ROOT/fixtures/grove_risk_model.json" \
-  --overrides "$ROOT/fixtures/grove_policy_overrides.json" \
+echo "[M2] Importing standard XGBoost 12-tree JSON model with hard policy overrides and range guards..."
+"$ML_BIN" import-xgboost "$ROOT/fixtures/xgb_risk_model.json" \
+  --overrides "$ROOT/fixtures/gbdt_policy_overrides.json" \
   --enforce-ranges \
-  --out "$TMP_DIR/grove_imported.json"
+  --out "$TMP_DIR/xgb_imported.json"
 
-PYTHONDONTWRITEBYTECODE=1 python3 - "$TMP_DIR/grove_imported.json" <<'PY'
+PYTHONDONTWRITEBYTECODE=1 python3 - "$TMP_DIR/xgb_imported.json" <<'PY'
 import json, pathlib, sys
 d = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
 if d.get("schema") != "graphula.ml.ensemble/v1":
@@ -36,27 +36,52 @@ if d.get("enforce_training_ranges") is not True:
 prov = d.get("provenance", {})
 if prov.get("max_score_error_bound") != "13/2000000":
     raise SystemExit(f"unexpected error bound: {prov}")
+if not str(prov.get("source_format", "")).startswith("xgboost/json"):
+    raise SystemExit(f"unexpected source_format: {prov}")
 mons = [f.get("monotone") for f in d.get("features", [])]
 if mons != [1, -1, 1]:
     raise SystemExit(f"monotone metadata not preserved: {mons}")
 PY
 
-echo "[M2] Compiling imported grove ensemble to graphula/v1 and validating..."
-"$ML_BIN" compile-ensemble "$TMP_DIR/grove_imported.json" --out "$TMP_DIR/grove_graph.json"
-"$G_BIN" validate "$TMP_DIR/grove_graph.json" --json > "$TMP_DIR/grove_val.json"
-PYTHONDONTWRITEBYTECODE=1 python3 - "$TMP_DIR/grove_val.json" <<'PY'
+echo "[M2] Importing standard LightGBM dump_model() 6-tree JSON model..."
+"$ML_BIN" import-lightgbm "$ROOT/fixtures/lgbm_risk_model.json" \
+  --overrides "$ROOT/fixtures/gbdt_policy_overrides.json" \
+  --enforce-ranges \
+  --out "$TMP_DIR/lgbm_imported.json"
+
+PYTHONDONTWRITEBYTECODE=1 python3 - "$TMP_DIR/lgbm_imported.json" <<'PY'
 import json, pathlib, sys
 d = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
-if d.get("valid") is not True or d.get("schema") != "graphula/v1":
-    raise SystemExit(f"invalid compiled grove graph: {d}")
+if d.get("schema") != "graphula.ml.ensemble/v1":
+    raise SystemExit(f"unexpected schema: {d.get('schema')}")
+if len(d.get("trees", [])) != 6:
+    raise SystemExit(f"expected 6 trees, got {len(d.get('trees', []))}")
+prov = d.get("provenance", {})
+if prov.get("max_score_error_bound") != "7/2000000":
+    raise SystemExit(f"unexpected error bound: {prov}")
+if not str(prov.get("source_format", "")).startswith("lightgbm/dump_model"):
+    raise SystemExit(f"unexpected source_format: {prov}")
+PY
+
+echo "[M2] Compiling imported XGBoost & LightGBM ensembles to graphula/v1 and validating..."
+"$ML_BIN" compile-ensemble "$TMP_DIR/xgb_imported.json" --out "$TMP_DIR/xgb_graph.json"
+"$G_BIN" validate "$TMP_DIR/xgb_graph.json" --json > "$TMP_DIR/xgb_val.json"
+"$ML_BIN" compile-ensemble "$TMP_DIR/lgbm_imported.json" --out "$TMP_DIR/lgbm_graph.json"
+"$G_BIN" validate "$TMP_DIR/lgbm_graph.json" --json > "$TMP_DIR/lgbm_val.json"
+PYTHONDONTWRITEBYTECODE=1 python3 - "$TMP_DIR/xgb_val.json" "$TMP_DIR/lgbm_val.json" <<'PY'
+import json, pathlib, sys
+for p in sys.argv[1:]:
+    d = json.loads(pathlib.Path(p).read_text(encoding="utf-8"))
+    if d.get("valid") is not True or d.get("schema") != "graphula/v1":
+        raise SystemExit(f"invalid compiled GBDT graph ({p}): {d}")
 PY
 
 echo "[M2] Verifying hard blocklist override holds under OOB/missing features with enforce_training_ranges..."
-"$G_BIN" eval "$TMP_DIR/grove_graph.json" \
+"$G_BIN" eval "$TMP_DIR/xgb_graph.json" \
   --circumstance policy_override=blocklist \
   --param risk_score=999 \
   --json > "$TMP_DIR/eval_blk_oob.json"
-"$G_BIN" eval "$TMP_DIR/grove_graph.json" \
+"$G_BIN" eval "$TMP_DIR/xgb_graph.json" \
   --param risk_score=999 \
   --json > "$TMP_DIR/eval_oob.json"
 PYTHONDONTWRITEBYTECODE=1 python3 - "$TMP_DIR/eval_blk_oob.json" "$TMP_DIR/eval_oob.json" <<'PY'
@@ -70,12 +95,12 @@ if oob.get("status") != "outsideScope":
 PY
 
 echo "[M2] Proving policy_override=blocklist neutralizes all 4 ensemble axes..."
-"$ML_BIN" audit-reward "$TMP_DIR/grove_imported.json" \
+"$ML_BIN" audit-reward "$TMP_DIR/xgb_imported.json" \
   --circumstance policy_override=blocklist \
   --output verdict \
   --graphula-bin "$G_BIN" \
-  --json > "$TMP_DIR/grove_override_audit.json"
-PYTHONDONTWRITEBYTECODE=1 python3 - "$TMP_DIR/grove_override_audit.json" <<'PY'
+  --json > "$TMP_DIR/xgb_override_audit.json"
+PYTHONDONTWRITEBYTECODE=1 python3 - "$TMP_DIR/xgb_override_audit.json" <<'PY'
 import json, pathlib, sys
 d = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
 pruned = d.get("pruned_zero_influence_axes", [])
@@ -121,34 +146,35 @@ if ! grep -q "IEEE-754" "$TMP_DIR/float.err"; then
   exit 1
 fi
 
-echo "[M2] Verifying fail-closed rejection of monotone-violating grove model (positive control + negative)..."
-cat > "$TMP_DIR/ok_unconstrained_grove.json" <<'EOF'
+echo "[M2] Verifying fail-closed rejection of monotone-violating XGBoost & LightGBM models (positive + negative)..."
+cat > "$TMP_DIR/ok_unconstrained_xgb.json" <<'EOF'
 {
-  "version": 2,
-  "objective": "binary",
-  "num_class": 1,
-  "num_feature": 1,
-  "feature_names": ["x"],
-  "monotone": [0],
-  "base": [0.0],
-  "rounds": [
-    [
-      {
-        "nodes": [
-          {"f": 0, "t": 5.0, "l": 1, "r": 2},
-          {"leaf": true, "v": 2.0},
-          {"leaf": true, "v": -2.0}
-        ]
+  "version": [2, 1, 0],
+  "learner": {
+    "feature_names": ["x"],
+    "attributes": {"monotone_constraints": "(0)"},
+    "learner_model_param": {"base_score": "0.5", "num_class": "0", "num_feature": "1"},
+    "objective": {"name": "binary:logistic"},
+    "gradient_booster": {
+      "name": "gbtree",
+      "model": {
+        "trees": [{
+          "left_children": [1, -1, -1],
+          "right_children": [2, -1, -1],
+          "split_indices": [0, 0, 0],
+          "split_conditions": [5.0, 2.0, -2.0],
+          "default_left": [1, 0, 0]
+        }]
       }
-    ]
-  ]
+    }
+  }
 }
 EOF
-"$ML_BIN" import-grove "$TMP_DIR/ok_unconstrained_grove.json" >/dev/null
+"$ML_BIN" import-xgboost "$TMP_DIR/ok_unconstrained_xgb.json" >/dev/null
 
-sed 's/"monotone": \[0\]/"monotone": [1]/' "$TMP_DIR/ok_unconstrained_grove.json" > "$TMP_DIR/bad_monotone_grove.json"
-if "$ML_BIN" import-grove "$TMP_DIR/bad_monotone_grove.json" >"$TMP_DIR/mono.out" 2>"$TMP_DIR/mono.err"; then
-  echo "FAIL: import-grove unexpectedly accepted monotone violation" >&2
+sed 's/"(0)"/"(1)"/' "$TMP_DIR/ok_unconstrained_xgb.json" > "$TMP_DIR/bad_monotone_xgb.json"
+if "$ML_BIN" import-xgboost "$TMP_DIR/bad_monotone_xgb.json" >"$TMP_DIR/mono.out" 2>"$TMP_DIR/mono.err"; then
+  echo "FAIL: import-xgboost unexpectedly accepted monotone violation" >&2
   exit 1
 fi
 if ! grep -q "monotone" "$TMP_DIR/mono.err"; then

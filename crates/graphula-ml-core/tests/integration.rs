@@ -13,12 +13,16 @@ use graphula_ml_core::driver::{
 };
 use graphula_ml_core::ensemble::{
     audit_ensemble_pairwise, compile_ensemble_to_graphula_v1, ensemble_to_json,
-    eval_ensemble_exact, import_grove_model, parse_circumstances_and_overrides,
-    parse_ensemble_spec, GroveImportOptions, ENSEMBLE_AUDIT_SCHEMA_V1, ENSEMBLE_SCHEMA_V1,
+    eval_ensemble_exact, import_lightgbm_model, import_xgboost_model,
+    parse_circumstances_and_overrides, parse_ensemble_spec, GbdtImportOptions,
+    ENSEMBLE_AUDIT_SCHEMA_V1, ENSEMBLE_SCHEMA_V1,
 };
 use graphula_ml_core::exact::ExactRat;
 use graphula_ml_core::json::{parse_json, validate_exact_scalar, JsonValue, MAX_JSON_DEPTH};
 use graphula_ml_core::mcp::{McpServer, MCP_PROTOCOL_VERSION};
+use graphula_ml_core::policy_verify::{
+    verify_policy_file, verify_policy_json_str, PolicyVerifyOptions, POLICY_SIGNOFF_SCHEMA_V1,
+};
 use graphula_ml_core::report::{
     explain_why, render_viz_html, VizOptions, WhyOptions, WHY_SCHEMA_V1,
 };
@@ -1495,23 +1499,25 @@ fn blockers_outside_scope_2d_numeric_and_unbounded_safety_bypass() {
 }
 
 #[test]
-fn m2_ensemble_grove_import_override_pruning_and_pairwise_audit() {
+fn m2_ensemble_gbdt_import_override_pruning_and_pairwise_audit() {
     let root = workspace_root();
     let bin = find_graphula_bin();
-    let grove_path = root.join("fixtures/grove_risk_model.json");
-    let overrides_path = root.join("fixtures/grove_policy_overrides.json");
+    let xgb_path = root.join("fixtures/xgb_risk_model.json");
+    let lgbm_path = root.join("fixtures/lgbm_risk_model.json");
+    let overrides_path = root.join("fixtures/gbdt_policy_overrides.json");
     let risk_ensemble_path = root.join("fixtures/risk_ensemble.json");
 
-    // 1. Import authentic grove v2 binary model with hard overrides
-    let grove_val = parse_json(&fs::read_to_string(&grove_path).unwrap()).unwrap();
+    // 1. Import standard XGBoost 12-tree binary model and LightGBM 6-tree model with hard overrides
+    let xgb_val = parse_json(&fs::read_to_string(&xgb_path).unwrap()).unwrap();
+    let lgbm_val = parse_json(&fs::read_to_string(&lgbm_path).unwrap()).unwrap();
     let ov_val = parse_json(&fs::read_to_string(&overrides_path).unwrap()).unwrap();
     let (circs, ovs) = parse_circumstances_and_overrides(ov_val.as_obj().unwrap()).unwrap();
-    let spec = import_grove_model(
-        &grove_val,
-        &GroveImportOptions {
-            circumstances: circs,
-            overrides: ovs,
-            ..GroveImportOptions::default()
+    let spec = import_xgboost_model(
+        &xgb_val,
+        &GbdtImportOptions {
+            circumstances: circs.clone(),
+            overrides: ovs.clone(),
+            ..GbdtImportOptions::default()
         },
     )
     .unwrap();
@@ -1519,6 +1525,22 @@ fn m2_ensemble_grove_import_override_pruning_and_pairwise_audit() {
     assert_eq!(spec.features.len(), 3);
     let prov = spec.provenance.as_ref().unwrap();
     assert_eq!(prov.max_score_error_bound.as_deref(), Some("13/2000000"));
+    assert!(prov.source_format.starts_with("xgboost/json"));
+
+    let lgbm_spec = import_lightgbm_model(
+        &lgbm_val,
+        &GbdtImportOptions {
+            circumstances: circs,
+            overrides: ovs,
+            ..GbdtImportOptions::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(lgbm_spec.trees.len(), 6);
+    assert_eq!(lgbm_spec.features.len(), 3);
+    let lprov = lgbm_spec.provenance.as_ref().unwrap();
+    assert_eq!(lprov.max_score_error_bound.as_deref(), Some("7/2000000"));
+    assert!(lprov.source_format.starts_with("lightgbm/dump_model"));
 
     // 2. Round-trip ensemble JSON -> parse -> compile -> validate & audit_reward under override
     let ens_json = ensemble_to_json(&spec);
@@ -1547,7 +1569,7 @@ fn m2_ensemble_grove_import_override_pruning_and_pairwise_audit() {
 
     let tmp_dir = std::env::temp_dir().join(format!("graphula-ml-m2-it-{}", std::process::id()));
     let _ = fs::create_dir_all(&tmp_dir);
-    let ens_file = tmp_dir.join("grove_imported.json");
+    let ens_file = tmp_dir.join("xgb_imported.json");
     fs::write(&ens_file, ens_json.to_json_string()).unwrap();
 
     let override_audit = audit_reward(
@@ -1797,7 +1819,7 @@ fn m3_conformal_overlap_descent_why_viz_and_mcp() {
         .unwrap()
         .as_arr()
         .unwrap();
-    assert_eq!(tools.len(), 8);
+    assert_eq!(tools.len(), 9);
 
     let call_req = format!(
         r#"{{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{{"name":"ml.audit_ensemble","arguments":{{"spec_path":"{}","axis_x":"anomaly_score","axis_y":"burst_count"}}}}}}"#,
@@ -2141,4 +2163,126 @@ fn calibrate_fail_on_overlap_rejects_stdin_and_multiclass_marginal_conformal_wor
     assert!(thrs[0].as_obj().unwrap()["all_included"].as_bool().unwrap());
 
     let _ = fs::remove_dir_all(&tmp_dir);
+}
+
+#[test]
+fn verify_policy_synthesizes_cliff_signoff_cards_and_structured_repair_diagnostics() {
+    let root = workspace_root();
+    let bin = find_graphula_bin();
+    let rubric_path = root.join("fixtures/rlvr_code_reward.json");
+
+    // 1. Valid rubric produces ready_for_signoff + concrete cliff signoff cards with exact pairs
+    let ok_rep = verify_policy_file(
+        &bin,
+        &rubric_path,
+        &PolicyVerifyOptions {
+            output: Some("verdict".to_string()),
+            ..PolicyVerifyOptions::default()
+        },
+    )
+    .unwrap();
+    let om = ok_rep.as_obj().unwrap();
+    assert_eq!(om["schema"].as_str().unwrap(), POLICY_SIGNOFF_SCHEMA_V1);
+    assert_eq!(om["status"].as_str().unwrap(), "ready_for_signoff");
+    assert!(om["valid"].as_bool().unwrap());
+    let cards = om["signoff_cards"].as_arr().unwrap();
+    assert_eq!(cards.len(), 8);
+    let first = cards[0].as_obj().unwrap();
+    assert!(first["question"].as_str().unwrap().contains("flips from"));
+    let pair = first["concrete_pair"].as_obj().unwrap();
+    assert!(!pair["below_at_exact"].as_str().unwrap().is_empty());
+    assert!(!pair["above_at_exact"].as_str().unwrap().is_empty());
+
+    // 2. --require-citations fails closed on uncited raw graphula/v1 and passes when cited
+    let uncited_graph = r#"{
+        "schema": "graphula/v1",
+        "id": "uncited-refund-policy",
+        "title": "Uncited Refund Policy",
+        "description": "Test policy without citations",
+        "domain": "policy",
+        "params": [
+            {"name": "amount_usd", "unit": "usd", "min": "0", "max": "1000", "default": "200"}
+        ],
+        "circumstances": [],
+        "nodes": [
+            {
+                "id": "verdict",
+                "description": "Refund approval decision",
+                "expr": {
+                    "op": "when",
+                    "label": "missing_amount",
+                    "cond": {"op": "param_missing", "name": "amount_usd"},
+                    "then": {"op": "unresolved", "missing": "amount_usd"},
+                    "else": {
+                        "op": "when",
+                        "label": "auto_approve",
+                        "cond": {"op": "cmp", "cmp": "<=", "lhs": {"op": "param", "name": "amount_usd"}, "rhs": {"op": "const", "value": "500"}},
+                        "then": {"op": "sym", "value": "approve"},
+                        "else": {"op": "sym", "value": "review"}
+                    }
+                }
+            }
+        ]
+    }"#;
+    let uncited_err = verify_policy_json_str(
+        &bin,
+        uncited_graph,
+        &PolicyVerifyOptions {
+            output: Some("verdict".to_string()),
+            require_citations: true,
+            ..PolicyVerifyOptions::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        uncited_err.as_obj().unwrap()["status"].as_str().unwrap(),
+        "needs_repair"
+    );
+
+    let cited_graph = uncited_graph.replace(
+        r#""description": "Refund approval decision","#,
+        r#""description": "Refund approval decision", "citations": ["Policy §3.2: refunds up to $500 are auto-approved; above $500 require review."],"#,
+    );
+    let cited_rep = verify_policy_json_str(
+        &bin,
+        &cited_graph,
+        &PolicyVerifyOptions {
+            output: Some("verdict".to_string()),
+            require_citations: true,
+            strict_missing_guards: true,
+            ..PolicyVerifyOptions::default()
+        },
+    )
+    .unwrap();
+    let cm = cited_rep.as_obj().unwrap();
+    assert_eq!(
+        cm["status"].as_str().unwrap(),
+        "ready_for_signoff",
+        "unexpected repair diagnostics: {}",
+        cited_rep.to_json_string()
+    );
+    assert_eq!(cm["signoff_card_count"].as_i128().unwrap(), 1);
+    let c0 = cm["signoff_cards"].as_arr().unwrap()[0].as_obj().unwrap();
+    assert_eq!(c0["cliff_at_exact"].as_str().unwrap(), "500");
+    assert_eq!(c0["from_value"].as_str().unwrap(), "approve");
+    assert_eq!(c0["to_value"].as_str().unwrap(), "review");
+    assert!(c0["citations"].as_arr().unwrap()[0]
+        .as_str()
+        .unwrap()
+        .contains("Policy §3.2"));
+
+    // 3. Inline MCP ml.verify_policy returns structured needs_repair diagnostics on bad float draft
+    let server = McpServer::new(Some(&bin));
+    let mcp_req = r#"{"jsonrpc":"2.0","id":99,"method":"tools/call","params":{"name":"ml.verify_policy","arguments":{"spec_json":"{\"schema\":\"graphula.ml.tree/v1\",\"id\":\"bad\",\"features\":[{\"name\":\"x\",\"min\":0,\"max\":10,\"default\":5}],\"root\":{\"feature\":\"x\",\"cmp\":\"<=\",\"threshold\":5.5,\"left\":{\"leaf\":\"a\"},\"right\":{\"leaf\":\"b\"}}}"}}}"#;
+    let mcp_resp = parse_json(&server.handle_line(mcp_req).unwrap()).unwrap();
+    let sc = mcp_resp.as_obj().unwrap()["result"].as_obj().unwrap()["structuredContent"]
+        .as_obj()
+        .unwrap();
+    assert_eq!(sc["status"].as_str().unwrap(), "needs_repair");
+    assert!(!sc["valid"].as_bool().unwrap());
+    let d0 = sc["repair_diagnostics"].as_arr().unwrap()[0]
+        .as_obj()
+        .unwrap();
+    assert_eq!(d0["code"].as_str().unwrap(), "compile_or_schema_error");
+    assert!(d0["hint"].as_str().unwrap().contains("exact decimal"));
 }

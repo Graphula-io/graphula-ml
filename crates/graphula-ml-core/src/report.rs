@@ -1,5 +1,5 @@
 //! Unified single-command verdict explanation (`graphula.ml.why/v1`) and self-contained,
-//! zero-JavaScript, zero-CDN HTML/SVG visual reports (`viz`) inspired by `grove viz`.
+//! zero-JavaScript, zero-CDN HTML/SVG visual reports (`viz`).
 //!
 //! Every number rendered in HTML/SVG comes directly from exact `graphula` CLI outputs and
 //! exact `EnsembleSpec` pairwise audits, paired with matching HTML data tables.

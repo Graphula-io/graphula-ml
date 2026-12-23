@@ -16,6 +16,7 @@ use crate::driver::{
 };
 use crate::ensemble::{audit_ensemble_pairwise, parse_ensemble_spec};
 use crate::json::{jstr, obj, parse_json, JsonValue};
+use crate::policy_verify::{verify_policy_file, verify_policy_json_str, PolicyVerifyOptions};
 use crate::report::{explain_why, WhyOptions};
 use crate::trial_gate::{run_trial_gate, SafetyInvariant, TrialGateOptions};
 use crate::uncertainty::{analyze_uncertainty, UncertaintyInput};
@@ -213,6 +214,7 @@ impl McpServer {
             "ml.conformal" => self.call_conformal(args),
             "ml.audit_ensemble" => self.call_audit_ensemble(args),
             "ml.trial_gate" => self.call_trial_gate(args),
+            "ml.verify_policy" => self.call_verify_policy(args),
             other => return jsonrpc_error(req_id, -32602, &format!("unknown tool '{}'", other)),
         };
 
@@ -448,6 +450,35 @@ impl McpServer {
         };
         run_trial_gate(&self.graphula_bin, Path::new(inc), Path::new(cand), &opts)
     }
+
+    fn call_verify_policy(&self, args: &BTreeMap<String, JsonValue>) -> Result<JsonValue, String> {
+        let spec_path = opt_arg_str(args, "spec_path")?;
+        let spec_json = opt_arg_str(args, "spec_json")?;
+        if spec_path.is_none() && spec_json.is_none() {
+            return Err("ml.verify_policy requires either 'spec_path' or 'spec_json'".to_string());
+        }
+        if spec_path.is_some() && spec_json.is_some() {
+            return Err(
+                "ml.verify_policy accepts 'spec_path' or 'spec_json', not both".to_string(),
+            );
+        }
+        let opts = PolicyVerifyOptions {
+            output: opt_arg_str(args, "output")?,
+            params: opt_kv_map(args, "params")?,
+            circumstances: opt_kv_map(args, "circumstances")?,
+            require_citations: opt_arg_bool(args, "require_citations")?.unwrap_or(false),
+            strict_missing_guards: opt_arg_bool(args, "strict_missing_guards")?.unwrap_or(false),
+        };
+        if let Some(ref raw) = spec_json {
+            verify_policy_json_str(&self.graphula_bin, raw, &opts)
+        } else {
+            verify_policy_file(
+                &self.graphula_bin,
+                Path::new(spec_path.as_deref().unwrap()),
+                &opts,
+            )
+        }
+    }
 }
 
 fn tool_descriptors() -> JsonValue {
@@ -515,6 +546,11 @@ fn tool_descriptors() -> JsonValue {
             "ml.trial_gate",
             "Run deterministic pre-trial safety checks and exact binomial paired live-trial promotion gating (PROMOTE/HOLD/REJECT).",
             vec!["incumbent_path", "candidate_path", "output"],
+        ),
+        tool(
+            "ml.verify_policy",
+            "Compiler-verify a candidate graphula/v1, rubric, tree, or ensemble draft (via spec_path or inline spec_json), returning structured repair diagnostics and human cliff sign-off cards.",
+            vec![],
         ),
     ])
 }

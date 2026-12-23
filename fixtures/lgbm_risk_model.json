@@ -1,0 +1,236 @@
+{
+  "name": "tree",
+  "version": "v4",
+  "objective": "binary sigmoid:1",
+  "num_class": 1,
+  "max_feature_idx": 2,
+  "feature_names": [
+    "risk_score",
+    "trust_score",
+    "burst_rate"
+  ],
+  "classes": [
+    "allow",
+    "block"
+  ],
+  "base_score": -0.35,
+  "monotone_constraints": [
+    1,
+    -1,
+    1
+  ],
+  "feature_ranges": [
+    {
+      "lo": 0.0,
+      "hi": 100.0
+    },
+    {
+      "lo": 0.0,
+      "hi": 100.0
+    },
+    {
+      "lo": 0.0,
+      "hi": 50.0
+    }
+  ],
+  "tree_info": [
+    {
+      "tree_index": 0,
+      "tree_structure": {
+        "split_feature": 0,
+        "threshold": 55.0,
+        "decision_type": "<=",
+        "default_left": true,
+        "left_child": {
+          "leaf_value": -0.22
+        },
+        "right_child": {
+          "split_feature": 2,
+          "threshold": 18.0,
+          "decision_type": "<=",
+          "default_left": true,
+          "left_child": {
+            "split_feature": 1,
+            "threshold": 75.0,
+            "decision_type": "<=",
+            "default_left": true,
+            "left_child": {
+              "leaf_value": 0.18
+            },
+            "right_child": {
+              "leaf_value": -0.04
+            }
+          },
+          "right_child": {
+            "leaf_value": 0.36
+          }
+        }
+      }
+    },
+    {
+      "tree_index": 1,
+      "tree_structure": {
+        "split_feature": 0,
+        "threshold": 60.0,
+        "decision_type": "<=",
+        "default_left": true,
+        "left_child": {
+          "leaf_value": -0.209
+        },
+        "right_child": {
+          "split_feature": 2,
+          "threshold": 22.0,
+          "decision_type": "<=",
+          "default_left": true,
+          "left_child": {
+            "split_feature": 1,
+            "threshold": 75.0,
+            "decision_type": "<=",
+            "default_left": true,
+            "left_child": {
+              "leaf_value": 0.171
+            },
+            "right_child": {
+              "leaf_value": -0.038
+            }
+          },
+          "right_child": {
+            "leaf_value": 0.342
+          }
+        }
+      }
+    },
+    {
+      "tree_index": 2,
+      "tree_structure": {
+        "split_feature": 0,
+        "threshold": 55.0,
+        "decision_type": "<=",
+        "default_left": true,
+        "left_child": {
+          "leaf_value": -0.198
+        },
+        "right_child": {
+          "split_feature": 2,
+          "threshold": 18.0,
+          "decision_type": "<=",
+          "default_left": true,
+          "left_child": {
+            "split_feature": 1,
+            "threshold": 75.0,
+            "decision_type": "<=",
+            "default_left": true,
+            "left_child": {
+              "leaf_value": 0.162
+            },
+            "right_child": {
+              "leaf_value": -0.036
+            }
+          },
+          "right_child": {
+            "leaf_value": 0.324
+          }
+        }
+      }
+    },
+    {
+      "tree_index": 3,
+      "tree_structure": {
+        "split_feature": 0,
+        "threshold": 60.0,
+        "decision_type": "<=",
+        "default_left": true,
+        "left_child": {
+          "leaf_value": -0.187
+        },
+        "right_child": {
+          "split_feature": 2,
+          "threshold": 22.0,
+          "decision_type": "<=",
+          "default_left": true,
+          "left_child": {
+            "split_feature": 1,
+            "threshold": 75.0,
+            "decision_type": "<=",
+            "default_left": true,
+            "left_child": {
+              "leaf_value": 0.153
+            },
+            "right_child": {
+              "leaf_value": -0.034
+            }
+          },
+          "right_child": {
+            "leaf_value": 0.306
+          }
+        }
+      }
+    },
+    {
+      "tree_index": 4,
+      "tree_structure": {
+        "split_feature": 0,
+        "threshold": 55.0,
+        "decision_type": "<=",
+        "default_left": true,
+        "left_child": {
+          "leaf_value": -0.176
+        },
+        "right_child": {
+          "split_feature": 2,
+          "threshold": 18.0,
+          "decision_type": "<=",
+          "default_left": true,
+          "left_child": {
+            "split_feature": 1,
+            "threshold": 75.0,
+            "decision_type": "<=",
+            "default_left": true,
+            "left_child": {
+              "leaf_value": 0.144
+            },
+            "right_child": {
+              "leaf_value": -0.032
+            }
+          },
+          "right_child": {
+            "leaf_value": 0.288
+          }
+        }
+      }
+    },
+    {
+      "tree_index": 5,
+      "tree_structure": {
+        "split_feature": 0,
+        "threshold": 60.0,
+        "decision_type": "<=",
+        "default_left": true,
+        "left_child": {
+          "leaf_value": -0.165
+        },
+        "right_child": {
+          "split_feature": 2,
+          "threshold": 22.0,
+          "decision_type": "<=",
+          "default_left": true,
+          "left_child": {
+            "split_feature": 1,
+            "threshold": 75.0,
+            "decision_type": "<=",
+            "default_left": true,
+            "left_child": {
+              "leaf_value": 0.135
+            },
+            "right_child": {
+              "leaf_value": -0.03
+            }
+          },
+          "right_child": {
+            "leaf_value": 0.27
+          }
+        }
+      }
+    }
+  ]
+}

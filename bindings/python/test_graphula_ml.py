@@ -262,8 +262,9 @@ class GraphulaMLPythonTest(unittest.TestCase):
     def test_m2_ensemble_and_m3_conformal_why_viz(self) -> None:
         ml_bin, g_bin = _resolve_bins()
         client = GraphulaMLClient(bin_path=ml_bin, graphula_bin=g_bin)
-        grove_model = REPO_ROOT / "fixtures/grove_risk_model.json"
-        grove_overrides = REPO_ROOT / "fixtures/grove_policy_overrides.json"
+        xgb_model = REPO_ROOT / "fixtures/xgb_risk_model.json"
+        lgbm_model = REPO_ROOT / "fixtures/lgbm_risk_model.json"
+        gbdt_overrides = REPO_ROOT / "fixtures/gbdt_policy_overrides.json"
         risk_ensemble = REPO_ROOT / "fixtures/risk_ensemble.json"
         rubric = REPO_ROOT / "fixtures/rlvr_code_reward.json"
         calib = REPO_ROOT / "fixtures/rlvr_conformal_calib.jsonl"
@@ -292,10 +293,13 @@ class GraphulaMLPythonTest(unittest.TestCase):
             self.assertEqual(compiled["schema"], "graphula/v1")
             self.assertEqual(compiled["id"], "py-mock-gbdt")
 
-        # 2. Import grove v2 model + compile + pairwise audit
-        imported = client.import_grove(grove_model, overrides_path=grove_overrides)
+        # 2. Import XGBoost + LightGBM JSON models + compile + pairwise audit
+        imported = client.import_xgboost(xgb_model, overrides_path=gbdt_overrides)
         self.assertEqual(imported["schema"], "graphula.ml.ensemble/v1")
         self.assertEqual(imported["provenance"]["max_score_error_bound"], "13/2000000")
+        lgbm_imported = client.import_lightgbm(lgbm_model, overrides_path=gbdt_overrides)
+        self.assertEqual(lgbm_imported["schema"], "graphula.ml.ensemble/v1")
+        self.assertEqual(lgbm_imported["provenance"]["max_score_error_bound"], "7/2000000")
 
         pairwise = client.audit_ensemble(
             risk_ensemble,
@@ -304,6 +308,12 @@ class GraphulaMLPythonTest(unittest.TestCase):
         )
         self.assertEqual(pairwise["schema"], "graphula.ml.ensemble_audit/v1")
         self.assertEqual(pairwise["joint_only_verdicts"], ["block"])
+
+        # 2b. Author-time policy-verify cliff sign-off cards
+        pv = client.verify_policy(rubric, output="verdict")
+        self.assertEqual(pv["schema"], "graphula.ml.policy_signoff/v1")
+        self.assertEqual(pv["status"], "ready_for_signoff")
+        self.assertGreaterEqual(pv["signoff_card_count"], 1)
 
         # 3. Conformal prediction + fail_on_overlap guard
         conf = client.conformal(

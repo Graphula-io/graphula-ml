@@ -494,9 +494,10 @@ class GraphulaMLClient:
     def compile_ensemble(self, ensemble_path: str | Path) -> dict[str, Any]:
         return json.loads(self._run(["compile-ensemble", str(ensemble_path)]))
 
-    def import_grove(
+    def _import_gbdt(
         self,
-        grove_model_path: str | Path,
+        subcmd: str,
+        model_path: str | Path,
         *,
         ensemble_id: str | None = None,
         title: str | None = None,
@@ -505,7 +506,7 @@ class GraphulaMLClient:
         enforce_ranges: bool = False,
         overrides_path: str | Path | None = None,
     ) -> dict[str, Any]:
-        args = ["import-grove", str(grove_model_path), "--scale-decimals", str(scale_decimals)]
+        args = [subcmd, str(model_path), "--scale-decimals", str(scale_decimals)]
         if ensemble_id:
             args.extend(["--id", ensemble_id])
         if title:
@@ -517,6 +518,50 @@ class GraphulaMLClient:
         if overrides_path is not None:
             args.extend(["--overrides", str(overrides_path)])
         return json.loads(self._run(args))
+
+    def import_xgboost(
+        self,
+        model_path: str | Path,
+        *,
+        ensemble_id: str | None = None,
+        title: str | None = None,
+        scale_decimals: int = 6,
+        margin: str | None = None,
+        enforce_ranges: bool = False,
+        overrides_path: str | Path | None = None,
+    ) -> dict[str, Any]:
+        return self._import_gbdt(
+            "import-xgboost",
+            model_path,
+            ensemble_id=ensemble_id,
+            title=title,
+            scale_decimals=scale_decimals,
+            margin=margin,
+            enforce_ranges=enforce_ranges,
+            overrides_path=overrides_path,
+        )
+
+    def import_lightgbm(
+        self,
+        model_path: str | Path,
+        *,
+        ensemble_id: str | None = None,
+        title: str | None = None,
+        scale_decimals: int = 6,
+        margin: str | None = None,
+        enforce_ranges: bool = False,
+        overrides_path: str | Path | None = None,
+    ) -> dict[str, Any]:
+        return self._import_gbdt(
+            "import-lightgbm",
+            model_path,
+            ensemble_id=ensemble_id,
+            title=title,
+            scale_decimals=scale_decimals,
+            margin=margin,
+            enforce_ranges=enforce_ranges,
+            overrides_path=overrides_path,
+        )
 
     def audit_ensemble(
         self,
@@ -698,6 +743,34 @@ class GraphulaMLClient:
             args.append("--strict-missing")
         args = self._with_graphula_bin(args)
         return self._run(args)
+
+    def verify_policy(
+        self,
+        input_path: str | Path,
+        *,
+        output: str | None = None,
+        params: Mapping[str, str] | None = None,
+        circumstances: Mapping[str, str] | None = None,
+        require_citations: bool = False,
+        strict_missing_guards: bool = False,
+    ) -> dict[str, Any]:
+        args = ["verify-policy", str(input_path)]
+        if output:
+            _validate_kv_key("output", output)
+            args.extend(["--output", output])
+        for k in sorted(params or {}):
+            _validate_kv_key("param", k)
+            args.extend(["--param", f"{k}={params[k]}"])  # type: ignore[index]
+        for k in sorted(circumstances or {}):
+            _validate_kv_key("circumstance", k)
+            args.extend(["--circumstance", f"{k}={circumstances[k]}"])  # type: ignore[index]
+        if require_citations:
+            args.append("--require-citations")
+        if strict_missing_guards:
+            args.append("--strict-missing-guards")
+        args = self._with_graphula_bin(args)
+        args.append("--json")
+        return json.loads(self._run(args))
 
 
 def export_gbdt_ensemble(

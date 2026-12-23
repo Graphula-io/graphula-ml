@@ -1,5 +1,5 @@
 //! Multi-tree additive ensemble compiler (`graphula.ml.ensemble/v1` -> `graphula/v1`),
-//! native Apache-2.0 `netstar-labs/grove` v1/v2 model importer (explicit float-to-exact
+//! zero-dependency XGBoost JSON and LightGBM `dump_model()` importers (explicit float-to-exact
 //! quantization boundary with provable score error bound), and fast exact 2D pairwise
 //! interaction auditing via per-tree rectangle difference arrays and 2D prefix sums.
 
@@ -16,7 +16,7 @@ pub const MAX_ENSEMBLE_TREES: usize = 256;
 pub const MAX_ENSEMBLE_NODES: usize = 16_384;
 pub const MAX_ENSEMBLE_TREE_DEPTH: usize = 32;
 pub const MAX_PAIRWISE_GRID_CELLS: usize = 250_000;
-pub const DEFAULT_GROVE_SCALE_DECIMALS: u32 = 6;
+pub const DEFAULT_GBDT_SCALE_DECIMALS: u32 = 6;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EnsembleObjective {
@@ -113,7 +113,7 @@ pub struct EnsembleSpec {
 }
 
 #[derive(Debug, Clone)]
-pub struct GroveImportOptions {
+pub struct GbdtImportOptions {
     pub id: Option<String>,
     pub title: Option<String>,
     pub scale_decimals: u32,
@@ -123,12 +123,12 @@ pub struct GroveImportOptions {
     pub overrides: Vec<EnsembleOverride>,
 }
 
-impl Default for GroveImportOptions {
+impl Default for GbdtImportOptions {
     fn default() -> Self {
         Self {
             id: None,
             title: None,
-            scale_decimals: DEFAULT_GROVE_SCALE_DECIMALS,
+            scale_decimals: DEFAULT_GBDT_SCALE_DECIMALS,
             margin: None,
             enforce_training_ranges: false,
             circumstances: Vec::new(),
@@ -737,7 +737,7 @@ fn validate_ensemble_tree(
     }
     check_depth(tid, nodes, 0, 0)?;
 
-    // Exact bottom-up monotone verification (matching grove's monotoneTree invariant)
+    // Exact bottom-up monotone verification across every tree split node
     let any_monotone = features.iter().any(|f| f.monotone != 0);
     if any_monotone {
         let mut lo = vec![ExactRat::zero(); n];
@@ -796,389 +796,48 @@ fn validate_ensemble_tree(
     Ok(())
 }
 
-/// Explicit float-to-exact quantization boundary importing a public `netstar-labs/grove` v1/v2 model JSON
-/// into a validated, zero-float `graphula.ml.ensemble/v1` specification with provable rounding receipt.
-pub fn import_grove_model(
-    val: &JsonValue,
-    opts: &GroveImportOptions,
+type OptionalFeatureRanges = Vec<Option<(f64, f64)>>;
+
+/// Shared builder finalizing an imported float-based GBDT ensemble into validated, zero-float
+/// `graphula.ml.ensemble/v1` with exact quantization error receipt.
+#[allow(clippy::too_many_arguments)]
+fn finalize_imported_gbdt(
+    source_tag: &str,
+    source_format: String,
+    source_hash: Option<String>,
+    objective: EnsembleObjective,
+    classes: Vec<String>,
+    base_f64: Vec<f64>,
+    feature_names: Vec<String>,
+    monotone: Vec<i8>,
+    explicit_ranges: Option<OptionalFeatureRanges>,
+    feat_split_min: Vec<Option<f64>>,
+    feat_split_max: Vec<Option<f64>>,
+    trees: Vec<EnsembleTree>,
+    rounds_count: usize,
+    total_nodes: usize,
+    score_abs_bound: f64,
+    opts: &GbdtImportOptions,
 ) -> Result<EnsembleSpec, JsonError> {
-    if opts.scale_decimals == 0 || opts.scale_decimals > 9 {
-        return Err(JsonError(format!(
-            "scale_decimals must be in 1..=9, got {}",
-            opts.scale_decimals
-        )));
-    }
-    let m = val.as_obj()?;
-    let version = m
-        .get("version")
-        .ok_or_else(|| JsonError("grove model missing 'version'".to_string()))?
-        .as_i128()?;
-    if !(1..=2).contains(&version) {
-        return Err(JsonError(format!(
-            "unsupported grove model version {}; expected 1 or 2",
-            version
-        )));
+    let num_feature_u = feature_names.len();
+    let total_trees = trees.len();
+    let mut base = Vec::with_capacity(base_f64.len());
+    for f in &base_f64 {
+        base.push(quantize_f64_to_decimal(*f, opts.scale_decimals)?);
     }
 
-    let objective = match req_str(m, "objective")? {
-        "binary" => EnsembleObjective::Binary,
-        "multiclass" => EnsembleObjective::Multiclass,
-        "regression" => EnsembleObjective::Regression,
-        other => {
-            return Err(JsonError(format!(
-                "unsupported grove objective '{}'",
-                other
-            )))
-        }
-    };
-    let num_class = m
-        .get("num_class")
-        .ok_or_else(|| JsonError("grove model missing 'num_class'".to_string()))?
-        .as_i128()?;
-    let num_feature = m
-        .get("num_feature")
-        .ok_or_else(|| JsonError("grove model missing 'num_feature'".to_string()))?
-        .as_i128()?;
-    if num_class < 1 {
-        return Err(JsonError(format!("grove num_class {} < 1", num_class)));
-    }
-    if (objective == EnsembleObjective::Multiclass) != (num_class >= 2) {
-        return Err(JsonError(format!(
-            "grove objective '{}' mismatches num_class {}",
-            objective.as_str(),
-            num_class
-        )));
-    }
-    if num_feature < 1 {
-        return Err(JsonError(format!(
-            "grove model must have at least 1 feature, got {}",
-            num_feature
-        )));
-    }
-    let num_class_u = usize::try_from(num_class)
-        .map_err(|_| JsonError(format!("grove num_class {} out of range", num_class)))?;
-    let num_feature_u = usize::try_from(num_feature)
-        .map_err(|_| JsonError(format!("grove num_feature {} out of range", num_feature)))?;
-
-    let base_arr = m
-        .get("base")
-        .ok_or_else(|| JsonError("grove model missing 'base'".to_string()))?
-        .as_arr()?;
-    if base_arr.len() != num_class_u {
-        return Err(JsonError(format!(
-            "grove base length {} != num_class {}",
-            base_arr.len(),
-            num_class_u
-        )));
-    }
-    let mut base = Vec::with_capacity(num_class_u);
-    let mut base_f64 = Vec::with_capacity(num_class_u);
-    for bv in base_arr {
-        let f = json_to_finite_f64(bv, "base")?;
-        base_f64.push(f);
-        base.push(quantize_f64_to_decimal(f, opts.scale_decimals)?);
-    }
-
-    let mut feature_names = Vec::with_capacity(num_feature_u);
-    if let Some(fnv) = m.get("feature_names") {
-        let arr = fnv.as_arr()?;
-        for (i, item) in arr.iter().enumerate() {
-            let s = item.as_str()?;
-            if s.trim().is_empty() || s.contains('=') || s == "decision_margin" {
-                return Err(JsonError(format!(
-                    "grove feature_names[{}] '{}' is invalid or reserved",
-                    i, s
-                )));
-            }
-            feature_names.push(s.to_string());
-        }
-    }
-    while feature_names.len() < num_feature_u {
-        feature_names.push(format!("f{}", feature_names.len()));
-    }
-    if feature_names.len() > num_feature_u {
-        return Err(JsonError(format!(
-            "grove feature_names length {} > num_feature {}",
-            feature_names.len(),
-            num_feature_u
-        )));
-    }
-
-    let mut classes = Vec::new();
-    if let Some(cv) = m.get("classes") {
-        for item in cv.as_arr()? {
-            classes.push(item.as_str()?.to_string());
-        }
-    }
-    match objective {
-        EnsembleObjective::Binary => {
-            if classes.is_empty() {
-                classes = vec!["0".to_string(), "1".to_string()];
-            } else if classes.len() != 2 {
-                return Err(JsonError(format!(
-                    "grove binary classes length {} != 2",
-                    classes.len()
-                )));
-            }
-        }
-        EnsembleObjective::Multiclass => {
-            if classes.is_empty() {
-                classes = (0..num_class_u).map(|c| format!("class_{}", c)).collect();
-            } else if classes.len() != num_class_u {
-                return Err(JsonError(format!(
-                    "grove multiclass classes length {} != num_class {}",
-                    classes.len(),
-                    num_class_u
-                )));
-            }
-        }
-        EnsembleObjective::Regression => {
-            classes.clear();
-        }
-    }
-
-    let mut monotone = vec![0i8; num_feature_u];
-    if let Some(mv) = m.get("monotone") {
-        if !matches!(mv, JsonValue::Null) {
-            if objective == EnsembleObjective::Multiclass {
-                return Err(JsonError(
-                    "grove multiclass model cannot carry monotone constraints".to_string(),
-                ));
-            }
-            let marr = mv.as_arr()?;
-            if marr.len() != num_feature_u {
-                return Err(JsonError(format!(
-                    "grove monotone length {} != num_feature {}",
-                    marr.len(),
-                    num_feature_u
-                )));
-            }
-            for (i, item) in marr.iter().enumerate() {
-                let c = item.as_i128()?;
-                if !(-1..=1).contains(&c) {
-                    return Err(JsonError(format!(
-                        "grove monotone[{}] = {} out of [-1, 1]",
-                        i, c
-                    )));
-                }
-                monotone[i] = c as i8;
-            }
-        }
-    }
-
-    let rounds_arr = m
-        .get("rounds")
-        .ok_or_else(|| JsonError("grove model missing 'rounds'".to_string()))?
-        .as_arr()?;
-    let total_trees = rounds_arr.len() * num_class_u;
-    if total_trees == 0 {
-        return Err(JsonError("grove model has zero trees".to_string()));
-    }
-    if total_trees > MAX_ENSEMBLE_TREES {
-        return Err(JsonError(format!(
-            "grove tree count {} exceeds MAX_ENSEMBLE_TREES ({})",
-            total_trees, MAX_ENSEMBLE_TREES
-        )));
-    }
-
-    let mut feat_split_min: Vec<Option<f64>> = vec![None; num_feature_u];
-    let mut feat_split_max: Vec<Option<f64>> = vec![None; num_feature_u];
-    let mut score_abs_bound = base_f64.iter().map(|b| b.abs()).fold(0.0f64, f64::max);
-
-    let mut trees = Vec::with_capacity(total_trees);
-    let mut total_nodes = 0usize;
-    for (r_idx, rv) in rounds_arr.iter().enumerate() {
-        let round = rv.as_arr()?;
-        if round.len() != num_class_u {
-            return Err(JsonError(format!(
-                "grove round {} has {} trees, expected num_class {}",
-                r_idx,
-                round.len(),
-                num_class_u
-            )));
-        }
-        for (c_idx, tv) in round.iter().enumerate() {
-            let tm = tv.as_obj()?;
-            let nodes_arr = tm
-                .get("nodes")
-                .ok_or_else(|| {
-                    JsonError(format!(
-                        "grove round {} class {} missing 'nodes'",
-                        r_idx, c_idx
-                    ))
-                })?
-                .as_arr()?;
-            if nodes_arr.is_empty() {
-                return Err(JsonError(format!(
-                    "grove round {} class {} has empty tree",
-                    r_idx, c_idx
-                )));
-            }
-            total_nodes += nodes_arr.len();
-            if total_nodes > MAX_ENSEMBLE_NODES {
-                return Err(JsonError(format!(
-                    "grove total nodes {} exceeds MAX_ENSEMBLE_NODES ({})",
-                    total_nodes, MAX_ENSEMBLE_NODES
-                )));
-            }
-
-            let mut max_leaf_abs = 0.0f64;
-            let mut nodes = Vec::with_capacity(nodes_arr.len());
-            for (ni, nv) in nodes_arr.iter().enumerate() {
-                let nm = nv.as_obj()?;
-                let is_leaf = nm
-                    .get("leaf")
-                    .map(|v| v.as_bool())
-                    .transpose()?
-                    .unwrap_or(false);
-                if is_leaf {
-                    let v_f64 = match nm.get("v") {
-                        Some(v) => json_to_finite_f64(v, "leaf value 'v'")?,
-                        None => 0.0, // Go omitempty zero value
-                    };
-                    max_leaf_abs = max_leaf_abs.max(v_f64.abs());
-                    nodes.push(EnsembleNode::Leaf {
-                        value: quantize_f64_to_decimal(v_f64, opts.scale_decimals)?,
-                    });
-                } else {
-                    // Go omitempty: feature 0 and threshold 0.0 may be omitted
-                    let f_idx = match nm.get("f") {
-                        Some(fv) => fv.as_i128()?,
-                        None => 0,
-                    };
-                    let f_u = usize::try_from(f_idx).map_err(|_| {
-                        JsonError(format!(
-                            "grove round {} class {} node {} feature {} out of range [0, {})",
-                            r_idx, c_idx, ni, f_idx, num_feature_u
-                        ))
-                    })?;
-                    if f_u >= num_feature_u {
-                        return Err(JsonError(format!(
-                            "grove round {} class {} node {} feature {} out of range [0, {})",
-                            r_idx, c_idx, ni, f_idx, num_feature_u
-                        )));
-                    }
-                    let t_f64 = match nm.get("t") {
-                        Some(tv) => json_to_finite_f64(tv, "split threshold 't'")?,
-                        None => 0.0,
-                    };
-                    feat_split_min[f_u] = Some(match feat_split_min[f_u] {
-                        Some(prev) => prev.min(t_f64),
-                        None => t_f64,
-                    });
-                    feat_split_max[f_u] = Some(match feat_split_max[f_u] {
-                        Some(prev) => prev.max(t_f64),
-                        None => t_f64,
-                    });
-                    let left_i = nm
-                        .get("l")
-                        .ok_or_else(|| {
-                            JsonError(format!(
-                                "grove round {} class {} node {} missing 'l'",
-                                r_idx, c_idx, ni
-                            ))
-                        })?
-                        .as_i128()?;
-                    let right_i = nm
-                        .get("r")
-                        .ok_or_else(|| {
-                            JsonError(format!(
-                                "grove round {} class {} node {} missing 'r'",
-                                r_idx, c_idx, ni
-                            ))
-                        })?
-                        .as_i128()?;
-                    let left = usize::try_from(left_i).map_err(|_| {
-                        JsonError(format!(
-                            "grove round {} class {} node {} left link {} out of range",
-                            r_idx, c_idx, ni, left_i
-                        ))
-                    })?;
-                    let right = usize::try_from(right_i).map_err(|_| {
-                        JsonError(format!(
-                            "grove round {} class {} node {} right link {} out of range",
-                            r_idx, c_idx, ni, right_i
-                        ))
-                    })?;
-                    let dl = nm
-                        .get("dl")
-                        .map(|v| v.as_bool())
-                        .transpose()?
-                        .unwrap_or(false);
-                    nodes.push(EnsembleNode::Split {
-                        feature: feature_names[f_u].clone(),
-                        cmp: "<=".to_string(),
-                        threshold: quantize_f64_to_decimal(t_f64, opts.scale_decimals)?,
-                        left,
-                        right,
-                        default_left: dl,
-                    });
-                }
-            }
-            score_abs_bound += max_leaf_abs;
-            let tid = if num_class_u == 1 {
-                format!("r{}", r_idx)
-            } else {
-                format!("r{}_c{}", r_idx, c_idx)
-            };
-            trees.push(EnsembleTree {
-                id: tid,
-                class_index: c_idx,
-                nodes,
-            });
-        }
-    }
-
-    // Build feature bounds from grove `ranges` when available, else padded split extent.
     let mut features = Vec::with_capacity(num_feature_u);
-    let ranges_opt = m.get("ranges").filter(|&v| !matches!(v, JsonValue::Null));
-    let ranges_arr = match ranges_opt {
-        Some(rv) => {
-            let arr = rv.as_arr()?;
-            if arr.len() != num_feature_u {
-                return Err(JsonError(format!(
-                    "grove ranges length {} != num_feature {}",
-                    arr.len(),
-                    num_feature_u
-                )));
-            }
-            Some(arr)
-        }
-        None => None,
-    };
-
     for f_u in 0..num_feature_u {
-        let (lo_f, hi_f) = if let Some(rarr) = ranges_arr {
-            let rm = rarr[f_u].as_obj()?;
-            let seen = rm
-                .get("seen")
-                .map(|v| v.as_i128())
-                .transpose()?
-                .unwrap_or(0);
-            if seen > 0 {
-                let lo = rm
-                    .get("lo")
-                    .map(|v| json_to_finite_f64(v, "range.lo"))
-                    .transpose()?
-                    .unwrap_or(0.0);
-                let hi = rm
-                    .get("hi")
-                    .map(|v| json_to_finite_f64(v, "range.hi"))
-                    .transpose()?
-                    .unwrap_or(0.0);
+        let (lo_f, hi_f) = match explicit_ranges.as_ref().and_then(|v| v[f_u]) {
+            Some((lo, hi)) => {
                 if lo <= hi {
                     (lo, hi)
                 } else {
                     (hi, lo)
                 }
-            } else {
-                fallback_range(feat_split_min[f_u], feat_split_max[f_u])
             }
-        } else {
-            fallback_range(feat_split_min[f_u], feat_split_max[f_u])
+            None => fallback_range(feat_split_min[f_u], feat_split_max[f_u]),
         };
-
-        // Ensure [lo, hi] strictly encloses split thresholds when grove had no range metadata
         let (eff_lo, eff_hi) = if (hi_f - lo_f).abs() == 0.0 {
             (lo_f, hi_f + 1.0)
         } else {
@@ -1226,20 +885,18 @@ pub fn import_grove_model(
         margin_max_r = margin_r.add(&ExactRat::from_int(1));
     }
 
-    let source_hash = m
-        .get("hash")
-        .and_then(|v| v.as_str().ok())
-        .filter(|s| !s.is_empty())
-        .map(|s| s.to_string());
-
     let id = opts.id.clone().unwrap_or_else(|| match source_hash {
-        Some(ref h) if h.len() >= 12 => format!("grove-{}", &h[..12]),
-        _ => format!("grove-{}-ensemble", objective.as_str()),
+        Some(ref h) if h.len() >= 12 => format!("{}-{}", source_tag, &h[..12]),
+        _ => format!("{}-{}-ensemble", source_tag, objective.as_str()),
     });
-    let title = opts
-        .title
-        .clone()
-        .unwrap_or_else(|| format!("Imported grove {} ensemble ({})", objective.as_str(), id));
+    let title = opts.title.clone().unwrap_or_else(|| {
+        format!(
+            "Imported {} {} ensemble ({})",
+            source_tag,
+            objective.as_str(),
+            id
+        )
+    });
 
     if objective == EnsembleObjective::Regression && opts.overrides.iter().any(|o| !o.outside_scope)
     {
@@ -1250,8 +907,8 @@ pub fn import_grove_model(
     }
 
     // Exact provable worst-case quantization error bound per class:
-    // base + rounds_arr.len() trees, each rounded to <= 1 / (2 * 10^scale_decimals)
-    let summands = (1 + rounds_arr.len()) as u128;
+    // base + rounds trees, each rounded to <= 1 / (2 * 10^scale_decimals)
+    let summands = (1 + rounds_count) as u128;
     let denom = 2u128 * 10u128.pow(opts.scale_decimals);
     let err_bound = ExactRat::from_u128_ratio(summands, denom)
         .map_err(JsonError)?
@@ -1261,8 +918,8 @@ pub fn import_grove_model(
         id,
         title,
         description: format!(
-            "Exact rational ensemble imported from netstar-labs/grove v{} ({} trees, scale 10^-{})",
-            version, total_trees, opts.scale_decimals
+            "Exact rational ensemble imported from {} ({} trees, scale 10^-{})",
+            source_format, total_trees, opts.scale_decimals
         ),
         objective,
         classes,
@@ -1276,7 +933,7 @@ pub fn import_grove_model(
         overrides: opts.overrides.clone(),
         trees,
         provenance: Some(EnsembleProvenance {
-            source_format: format!("netstar-labs/grove/v{}", version),
+            source_format,
             source_hash,
             scale_decimals: Some(opts.scale_decimals),
             max_score_error_bound: Some(err_bound),
@@ -1290,6 +947,1086 @@ pub fn import_grove_model(
     parse_ensemble_spec(&as_json)
 }
 
+fn parse_json_int_or_str(val: &JsonValue, label: &str) -> Result<i128, JsonError> {
+    match val {
+        JsonValue::Int(n) => Ok(*n),
+        JsonValue::Str(s) => s
+            .trim()
+            .parse::<i128>()
+            .map_err(|_| JsonError(format!("invalid integer in {}: '{}'", label, s))),
+        _ => Err(JsonError(format!(
+            "expected integer or integer string in {}",
+            label
+        ))),
+    }
+}
+
+fn parse_json_f64_or_str(val: &JsonValue, label: &str) -> Result<f64, JsonError> {
+    let f = match val {
+        JsonValue::Int(n) => *n as f64,
+        JsonValue::RawFloat(s) => s
+            .parse::<f64>()
+            .map_err(|_| JsonError(format!("invalid float in {}: '{}'", label, s)))?,
+        JsonValue::Str(s) => {
+            let trimmed = s
+                .trim()
+                .trim_start_matches('[')
+                .trim_end_matches(']')
+                .trim();
+            trimmed
+                .parse::<f64>()
+                .map_err(|_| JsonError(format!("invalid numeric string in {}: '{}'", label, s)))?
+        }
+        _ => return Err(JsonError(format!("expected numeric value in {}", label))),
+    };
+    if !f.is_finite() {
+        return Err(JsonError(format!("non-finite float in {}", label)));
+    }
+    Ok(f)
+}
+
+fn parse_monotone_opt(
+    val: Option<&JsonValue>,
+    objective: EnsembleObjective,
+    num_feature_u: usize,
+    label: &str,
+) -> Result<Vec<i8>, JsonError> {
+    let mut monotone = vec![0i8; num_feature_u];
+    let Some(mv) = val else {
+        return Ok(monotone);
+    };
+    if matches!(mv, JsonValue::Null) {
+        return Ok(monotone);
+    }
+    if objective == EnsembleObjective::Multiclass {
+        return Err(JsonError(format!(
+            "{} multiclass model cannot carry monotone constraints",
+            label
+        )));
+    }
+    match mv {
+        JsonValue::Array(marr) => {
+            if marr.len() != num_feature_u {
+                return Err(JsonError(format!(
+                    "{} monotone length {} != num_feature {}",
+                    label,
+                    marr.len(),
+                    num_feature_u
+                )));
+            }
+            for (i, item) in marr.iter().enumerate() {
+                let c = item.as_i128()?;
+                if !(-1..=1).contains(&c) {
+                    return Err(JsonError(format!(
+                        "{} monotone[{}] = {} out of [-1, 1]",
+                        label, i, c
+                    )));
+                }
+                monotone[i] = c as i8;
+            }
+        }
+        JsonValue::Str(s) => {
+            let inner = s.trim().trim_start_matches('(').trim_end_matches(')');
+            if !inner.trim().is_empty() {
+                let parts: Vec<&str> = inner.split(',').collect();
+                if parts.len() != num_feature_u {
+                    return Err(JsonError(format!(
+                        "{} monotone tuple length {} != num_feature {}",
+                        label,
+                        parts.len(),
+                        num_feature_u
+                    )));
+                }
+                for (i, p) in parts.iter().enumerate() {
+                    let c: i128 = p.trim().parse().map_err(|_| {
+                        JsonError(format!("{} invalid monotone entry '{}'", label, p))
+                    })?;
+                    if !(-1..=1).contains(&c) {
+                        return Err(JsonError(format!(
+                            "{} monotone[{}] = {} out of [-1, 1]",
+                            label, i, c
+                        )));
+                    }
+                    monotone[i] = c as i8;
+                }
+            }
+        }
+        _ => {
+            return Err(JsonError(format!(
+                "{} monotone_constraints must be an integer array or tuple string",
+                label
+            )))
+        }
+    }
+    Ok(monotone)
+}
+
+fn parse_optional_ranges(
+    val: Option<&JsonValue>,
+    num_feature_u: usize,
+    label: &str,
+) -> Result<Option<OptionalFeatureRanges>, JsonError> {
+    let Some(rv) = val else {
+        return Ok(None);
+    };
+    if matches!(rv, JsonValue::Null) {
+        return Ok(None);
+    }
+    let arr = rv.as_arr()?;
+    if arr.len() != num_feature_u {
+        return Err(JsonError(format!(
+            "{} feature_ranges length {} != num_feature {}",
+            label,
+            arr.len(),
+            num_feature_u
+        )));
+    }
+    let mut out = Vec::with_capacity(num_feature_u);
+    for (idx, item) in arr.iter().enumerate() {
+        if matches!(item, JsonValue::Null) {
+            out.push(None);
+            continue;
+        }
+        let rm = item.as_obj()?;
+        let lo = rm.get("lo").or_else(|| rm.get("min")).ok_or_else(|| {
+            JsonError(format!("{} feature_ranges[{}] missing lo/min", label, idx))
+        })?;
+        let hi = rm.get("hi").or_else(|| rm.get("max")).ok_or_else(|| {
+            JsonError(format!("{} feature_ranges[{}] missing hi/max", label, idx))
+        })?;
+        out.push(Some((
+            parse_json_f64_or_str(lo, "feature_ranges.lo")?,
+            parse_json_f64_or_str(hi, "feature_ranges.hi")?,
+        )));
+    }
+    Ok(Some(out))
+}
+
+fn normalize_classes(
+    val: Option<&JsonValue>,
+    objective: EnsembleObjective,
+    num_class_u: usize,
+    label: &str,
+) -> Result<Vec<String>, JsonError> {
+    let mut classes = Vec::new();
+    if let Some(cv) = val {
+        if !matches!(cv, JsonValue::Null) {
+            for item in cv.as_arr()? {
+                classes.push(item.as_str()?.to_string());
+            }
+        }
+    }
+    match objective {
+        EnsembleObjective::Binary => {
+            if classes.is_empty() {
+                classes = vec!["0".to_string(), "1".to_string()];
+            } else if classes.len() != 2 {
+                return Err(JsonError(format!(
+                    "{} binary classes length {} != 2",
+                    label,
+                    classes.len()
+                )));
+            }
+        }
+        EnsembleObjective::Multiclass => {
+            if classes.is_empty() {
+                classes = (0..num_class_u).map(|c| format!("class_{}", c)).collect();
+            } else if classes.len() != num_class_u {
+                return Err(JsonError(format!(
+                    "{} multiclass classes length {} != num_class {}",
+                    label,
+                    classes.len(),
+                    num_class_u
+                )));
+            }
+        }
+        EnsembleObjective::Regression => {
+            classes.clear();
+        }
+    }
+    Ok(classes)
+}
+
+fn normalize_feature_names(
+    val: Option<&JsonValue>,
+    num_feature_u: usize,
+    label: &str,
+) -> Result<Vec<String>, JsonError> {
+    let mut feature_names = Vec::with_capacity(num_feature_u);
+    if let Some(fnv) = val {
+        if !matches!(fnv, JsonValue::Null) {
+            let arr = fnv.as_arr()?;
+            for (i, item) in arr.iter().enumerate() {
+                let s = item.as_str()?;
+                if s.trim().is_empty() || s.contains('=') || s == "decision_margin" {
+                    return Err(JsonError(format!(
+                        "{} feature_names[{}] '{}' is invalid or reserved",
+                        label, i, s
+                    )));
+                }
+                feature_names.push(s.to_string());
+            }
+        }
+    }
+    while feature_names.len() < num_feature_u {
+        feature_names.push(format!("f{}", feature_names.len()));
+    }
+    if feature_names.len() > num_feature_u {
+        return Err(JsonError(format!(
+            "{} feature_names length {} > num_feature {}",
+            label,
+            feature_names.len(),
+            num_feature_u
+        )));
+    }
+    Ok(feature_names)
+}
+
+/// Explicit float-to-exact quantization boundary importing a standard XGBoost JSON model
+/// (`save_model("model.json")` `gbtree` schema) into validated, zero-float
+/// `graphula.ml.ensemble/v1` with provable rounding error receipt and monotone checks.
+pub fn import_xgboost_model(
+    val: &JsonValue,
+    opts: &GbdtImportOptions,
+) -> Result<EnsembleSpec, JsonError> {
+    if opts.scale_decimals == 0 || opts.scale_decimals > 9 {
+        return Err(JsonError(format!(
+            "scale_decimals must be in 1..=9, got {}",
+            opts.scale_decimals
+        )));
+    }
+    let root = val.as_obj()?;
+    let learner = root
+        .get("learner")
+        .ok_or_else(|| JsonError("xgboost model missing 'learner'".to_string()))?
+        .as_obj()?;
+    let lmp = learner
+        .get("learner_model_param")
+        .ok_or_else(|| JsonError("xgboost learner missing 'learner_model_param'".to_string()))?
+        .as_obj()?;
+
+    let obj_name = learner
+        .get("objective")
+        .and_then(|v| v.as_obj().ok())
+        .and_then(|om| om.get("name"))
+        .and_then(|v| v.as_str().ok())
+        .unwrap_or("binary:logistic");
+    let objective = if obj_name.starts_with("binary:") {
+        EnsembleObjective::Binary
+    } else if obj_name.starts_with("multi:") {
+        EnsembleObjective::Multiclass
+    } else if obj_name.starts_with("reg:") {
+        EnsembleObjective::Regression
+    } else {
+        return Err(JsonError(format!(
+            "unsupported xgboost objective '{}'",
+            obj_name
+        )));
+    };
+
+    let raw_num_class = lmp
+        .get("num_class")
+        .map(|v| parse_json_int_or_str(v, "learner_model_param.num_class"))
+        .transpose()?
+        .unwrap_or(0);
+    let num_class_u: usize = match objective {
+        EnsembleObjective::Multiclass => {
+            if raw_num_class < 2 {
+                return Err(JsonError(format!(
+                    "xgboost multiclass objective '{}' requires num_class >= 2, got {}",
+                    obj_name, raw_num_class
+                )));
+            }
+            usize::try_from(raw_num_class).map_err(|_| {
+                JsonError(format!("xgboost num_class {} out of range", raw_num_class))
+            })?
+        }
+        EnsembleObjective::Binary | EnsembleObjective::Regression => {
+            if raw_num_class > 1 {
+                return Err(JsonError(format!(
+                    "xgboost objective '{}' mismatches num_class {}",
+                    obj_name, raw_num_class
+                )));
+            }
+            1
+        }
+    };
+
+    let raw_num_feature = lmp.get("num_feature").ok_or_else(|| {
+        JsonError("xgboost learner_model_param missing 'num_feature'".to_string())
+    })?;
+    let num_feature = parse_json_int_or_str(raw_num_feature, "learner_model_param.num_feature")?;
+    if num_feature < 1 {
+        return Err(JsonError(format!(
+            "xgboost model must have at least 1 feature, got {}",
+            num_feature
+        )));
+    }
+    let num_feature_u = usize::try_from(num_feature)
+        .map_err(|_| JsonError(format!("xgboost num_feature {} out of range", num_feature)))?;
+
+    let raw_base_val = lmp
+        .get("base_score")
+        .ok_or_else(|| JsonError("xgboost learner_model_param missing 'base_score'".to_string()))?;
+    let raw_base_f64 = match raw_base_val {
+        JsonValue::Array(arr) => {
+            if arr.len() != num_class_u {
+                return Err(JsonError(format!(
+                    "xgboost base_score array length {} != num_class {}",
+                    arr.len(),
+                    num_class_u
+                )));
+            }
+            let mut out = Vec::with_capacity(num_class_u);
+            for item in arr {
+                out.push(parse_json_f64_or_str(item, "base_score")?);
+            }
+            out
+        }
+        other => {
+            let b = parse_json_f64_or_str(other, "base_score")?;
+            let eff = if obj_name == "binary:logistic" {
+                if !(0.0 < b && b < 1.0) {
+                    return Err(JsonError(format!(
+                        "xgboost binary:logistic base_score {} must be strictly in (0, 1)",
+                        b
+                    )));
+                }
+                if (b - 0.5).abs() == 0.0 {
+                    0.0
+                } else {
+                    (b / (1.0 - b)).ln()
+                }
+            } else {
+                b
+            };
+            vec![eff; num_class_u]
+        }
+    };
+
+    let feature_names = normalize_feature_names(
+        learner
+            .get("feature_names")
+            .or_else(|| root.get("feature_names")),
+        num_feature_u,
+        "xgboost",
+    )?;
+    let attrs = learner.get("attributes").and_then(|v| v.as_obj().ok());
+    let classes = normalize_classes(
+        root.get("classes").or_else(|| learner.get("classes")),
+        objective,
+        num_class_u,
+        "xgboost",
+    )?;
+    let monotone = parse_monotone_opt(
+        root.get("monotone_constraints")
+            .or_else(|| learner.get("monotone_constraints"))
+            .or_else(|| attrs.and_then(|a| a.get("monotone_constraints"))),
+        objective,
+        num_feature_u,
+        "xgboost",
+    )?;
+    let explicit_ranges = parse_optional_ranges(
+        root.get("feature_ranges")
+            .or_else(|| learner.get("feature_ranges")),
+        num_feature_u,
+        "xgboost",
+    )?;
+
+    let gb = learner
+        .get("gradient_booster")
+        .ok_or_else(|| JsonError("xgboost learner missing 'gradient_booster'".to_string()))?
+        .as_obj()?;
+    if let Some(gb_name) = gb.get("name").and_then(|v| v.as_str().ok()) {
+        if gb_name != "gbtree" && gb_name != "dart" {
+            return Err(JsonError(format!(
+                "unsupported xgboost gradient_booster '{}' (expected 'gbtree' or 'dart')",
+                gb_name
+            )));
+        }
+    }
+    let model = gb
+        .get("model")
+        .ok_or_else(|| JsonError("xgboost gradient_booster missing 'model'".to_string()))?
+        .as_obj()?;
+    let trees_arr = model
+        .get("trees")
+        .ok_or_else(|| JsonError("xgboost gradient_booster.model missing 'trees'".to_string()))?
+        .as_arr()?;
+    let total_trees = trees_arr.len();
+    if total_trees == 0 {
+        return Err(JsonError("xgboost model has zero trees".to_string()));
+    }
+    if total_trees > MAX_ENSEMBLE_TREES {
+        return Err(JsonError(format!(
+            "xgboost tree count {} exceeds MAX_ENSEMBLE_TREES ({})",
+            total_trees, MAX_ENSEMBLE_TREES
+        )));
+    }
+    if total_trees % num_class_u != 0 {
+        return Err(JsonError(format!(
+            "xgboost tree count {} is not a multiple of num_class {}",
+            total_trees, num_class_u
+        )));
+    }
+    let tree_info_opt = model
+        .get("tree_info")
+        .filter(|v| !matches!(v, JsonValue::Null))
+        .map(|v| v.as_arr())
+        .transpose()?;
+    if let Some(ti) = tree_info_opt {
+        if ti.len() != total_trees {
+            return Err(JsonError(format!(
+                "xgboost tree_info length {} != trees length {}",
+                ti.len(),
+                total_trees
+            )));
+        }
+    }
+
+    let mut feat_split_min: Vec<Option<f64>> = vec![None; num_feature_u];
+    let mut feat_split_max: Vec<Option<f64>> = vec![None; num_feature_u];
+    let mut score_abs_bound = raw_base_f64.iter().map(|b| b.abs()).fold(0.0f64, f64::max);
+    let mut trees = Vec::with_capacity(total_trees);
+    let mut total_nodes = 0usize;
+
+    for (t_idx, tv) in trees_arr.iter().enumerate() {
+        let tm = tv.as_obj()?;
+        let class_index = match tree_info_opt {
+            Some(ti) => {
+                let c = ti[t_idx].as_i128()?;
+                let cu = usize::try_from(c).map_err(|_| {
+                    JsonError(format!("xgboost tree_info[{}] = {} out of range", t_idx, c))
+                })?;
+                if cu >= num_class_u {
+                    return Err(JsonError(format!(
+                        "xgboost tree_info[{}] = {} >= num_class {}",
+                        t_idx, cu, num_class_u
+                    )));
+                }
+                cu
+            }
+            None => t_idx % num_class_u,
+        };
+
+        let left_arr = tm
+            .get("left_children")
+            .ok_or_else(|| JsonError(format!("xgboost tree {} missing 'left_children'", t_idx)))?
+            .as_arr()?;
+        let right_arr = tm
+            .get("right_children")
+            .ok_or_else(|| JsonError(format!("xgboost tree {} missing 'right_children'", t_idx)))?
+            .as_arr()?;
+        let split_idx_arr = tm
+            .get("split_indices")
+            .ok_or_else(|| JsonError(format!("xgboost tree {} missing 'split_indices'", t_idx)))?
+            .as_arr()?;
+        let split_cond_arr = tm
+            .get("split_conditions")
+            .ok_or_else(|| JsonError(format!("xgboost tree {} missing 'split_conditions'", t_idx)))?
+            .as_arr()?;
+        let default_left_opt = tm
+            .get("default_left")
+            .filter(|v| !matches!(v, JsonValue::Null))
+            .map(|v| v.as_arr())
+            .transpose()?;
+
+        let raw_n = left_arr.len();
+        if raw_n == 0 {
+            return Err(JsonError(format!("xgboost tree {} has zero nodes", t_idx)));
+        }
+        if right_arr.len() != raw_n || split_idx_arr.len() != raw_n || split_cond_arr.len() != raw_n
+        {
+            return Err(JsonError(format!(
+                "xgboost tree {} has mismatched node array lengths",
+                t_idx
+            )));
+        }
+        if let Some(dl_arr) = default_left_opt {
+            if dl_arr.len() != raw_n {
+                return Err(JsonError(format!(
+                    "xgboost tree {} default_left length {} != {}",
+                    t_idx,
+                    dl_arr.len(),
+                    raw_n
+                )));
+            }
+        }
+
+        // Re-index from root 0 in preorder while enforcing strict single-parent tree topology
+        let mut visited = vec![false; raw_n];
+        let mut out_nodes: Vec<EnsembleNode> = Vec::with_capacity(raw_n);
+        let mut max_leaf_abs = 0.0f64;
+
+        #[allow(clippy::too_many_arguments)]
+        fn build_xgb_preorder(
+            t_idx: usize,
+            raw_idx: usize,
+            depth: usize,
+            raw_n: usize,
+            left_arr: &[JsonValue],
+            right_arr: &[JsonValue],
+            split_idx_arr: &[JsonValue],
+            split_cond_arr: &[JsonValue],
+            default_left_opt: Option<&[JsonValue]>,
+            feature_names: &[String],
+            scale_decimals: u32,
+            visited: &mut [bool],
+            out_nodes: &mut Vec<EnsembleNode>,
+            feat_split_min: &mut [Option<f64>],
+            feat_split_max: &mut [Option<f64>],
+            max_leaf_abs: &mut f64,
+        ) -> Result<usize, JsonError> {
+            if depth > MAX_ENSEMBLE_TREE_DEPTH {
+                return Err(JsonError(format!(
+                    "xgboost tree {} exceeds maximum depth {}",
+                    t_idx, MAX_ENSEMBLE_TREE_DEPTH
+                )));
+            }
+            if raw_idx >= raw_n {
+                return Err(JsonError(format!(
+                    "xgboost tree {} child index {} out of range [0, {})",
+                    t_idx, raw_idx, raw_n
+                )));
+            }
+            if visited[raw_idx] {
+                return Err(JsonError(format!(
+                    "xgboost tree {} node {} has cycle or shared parent",
+                    t_idx, raw_idx
+                )));
+            }
+            visited[raw_idx] = true;
+
+            let l_raw = left_arr[raw_idx].as_i128()?;
+            let r_raw = right_arr[raw_idx].as_i128()?;
+            let cond = parse_json_f64_or_str(&split_cond_arr[raw_idx], "split_conditions")?;
+
+            if l_raw == -1 && r_raw == -1 {
+                *max_leaf_abs = (*max_leaf_abs).max(cond.abs());
+                let my_idx = out_nodes.len();
+                out_nodes.push(EnsembleNode::Leaf {
+                    value: quantize_f64_to_decimal(cond, scale_decimals)?,
+                });
+                return Ok(my_idx);
+            }
+            if l_raw < 0 || r_raw < 0 {
+                return Err(JsonError(format!(
+                    "xgboost tree {} node {} has partial leaf children ({}, {})",
+                    t_idx, raw_idx, l_raw, r_raw
+                )));
+            }
+
+            let f_raw = split_idx_arr[raw_idx].as_i128()?;
+            let f_u = usize::try_from(f_raw).map_err(|_| {
+                JsonError(format!(
+                    "xgboost tree {} node {} feature {} out of range",
+                    t_idx, raw_idx, f_raw
+                ))
+            })?;
+            if f_u >= feature_names.len() {
+                return Err(JsonError(format!(
+                    "xgboost tree {} node {} feature {} >= num_feature {}",
+                    t_idx,
+                    raw_idx,
+                    f_u,
+                    feature_names.len()
+                )));
+            }
+            feat_split_min[f_u] = Some(match feat_split_min[f_u] {
+                Some(prev) => prev.min(cond),
+                None => cond,
+            });
+            feat_split_max[f_u] = Some(match feat_split_max[f_u] {
+                Some(prev) => prev.max(cond),
+                None => cond,
+            });
+            let dl = match default_left_opt {
+                Some(arr) => match &arr[raw_idx] {
+                    JsonValue::Bool(b) => *b,
+                    JsonValue::Int(n) => *n != 0,
+                    _ => {
+                        return Err(JsonError(format!(
+                            "xgboost tree {} node {} invalid default_left",
+                            t_idx, raw_idx
+                        )))
+                    }
+                },
+                None => false,
+            };
+
+            let my_idx = out_nodes.len();
+            // Placeholder replaced once left & right preorder indices are allocated
+            out_nodes.push(EnsembleNode::Leaf {
+                value: "0".to_string(),
+            });
+            let new_left = build_xgb_preorder(
+                t_idx,
+                l_raw as usize,
+                depth + 1,
+                raw_n,
+                left_arr,
+                right_arr,
+                split_idx_arr,
+                split_cond_arr,
+                default_left_opt,
+                feature_names,
+                scale_decimals,
+                visited,
+                out_nodes,
+                feat_split_min,
+                feat_split_max,
+                max_leaf_abs,
+            )?;
+            let new_right = build_xgb_preorder(
+                t_idx,
+                r_raw as usize,
+                depth + 1,
+                raw_n,
+                left_arr,
+                right_arr,
+                split_idx_arr,
+                split_cond_arr,
+                default_left_opt,
+                feature_names,
+                scale_decimals,
+                visited,
+                out_nodes,
+                feat_split_min,
+                feat_split_max,
+                max_leaf_abs,
+            )?;
+            out_nodes[my_idx] = EnsembleNode::Split {
+                feature: feature_names[f_u].clone(),
+                cmp: "<".to_string(),
+                threshold: quantize_f64_to_decimal(cond, scale_decimals)?,
+                left: new_left,
+                right: new_right,
+                default_left: dl,
+            };
+            Ok(my_idx)
+        }
+
+        build_xgb_preorder(
+            t_idx,
+            0,
+            0,
+            raw_n,
+            left_arr,
+            right_arr,
+            split_idx_arr,
+            split_cond_arr,
+            default_left_opt.map(|v| v.as_slice()),
+            &feature_names,
+            opts.scale_decimals,
+            &mut visited,
+            &mut out_nodes,
+            &mut feat_split_min,
+            &mut feat_split_max,
+            &mut max_leaf_abs,
+        )?;
+        total_nodes += out_nodes.len();
+        if total_nodes > MAX_ENSEMBLE_NODES {
+            return Err(JsonError(format!(
+                "xgboost total nodes {} exceeds MAX_ENSEMBLE_NODES ({})",
+                total_nodes, MAX_ENSEMBLE_NODES
+            )));
+        }
+        score_abs_bound += max_leaf_abs;
+        let round_idx = t_idx / num_class_u;
+        let tid = if num_class_u == 1 {
+            format!("r{}", round_idx)
+        } else {
+            format!("r{}_c{}", round_idx, class_index)
+        };
+        trees.push(EnsembleTree {
+            id: tid,
+            class_index,
+            nodes: out_nodes,
+        });
+    }
+
+    let rounds_count = total_trees / num_class_u;
+    let version = root
+        .get("version")
+        .and_then(|v| v.as_arr().ok())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|x| x.as_i128().ok().map(|n| n.to_string()))
+                .collect::<Vec<_>>()
+                .join(".")
+        })
+        .filter(|s| !s.is_empty());
+    let source_format = match version {
+        Some(v) => format!("xgboost/json/{}", v),
+        None => "xgboost/json".to_string(),
+    };
+    let source_hash = root
+        .get("hash")
+        .and_then(|v| v.as_str().ok())
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string());
+
+    finalize_imported_gbdt(
+        "xgboost",
+        source_format,
+        source_hash,
+        objective,
+        classes,
+        raw_base_f64,
+        feature_names,
+        monotone,
+        explicit_ranges,
+        feat_split_min,
+        feat_split_max,
+        trees,
+        rounds_count,
+        total_nodes,
+        score_abs_bound,
+        opts,
+    )
+}
+
+/// Explicit float-to-exact quantization boundary importing a standard LightGBM
+/// `booster.dump_model()` JSON export into validated, zero-float `graphula.ml.ensemble/v1`
+/// with provable rounding error receipt and monotone checks.
+pub fn import_lightgbm_model(
+    val: &JsonValue,
+    opts: &GbdtImportOptions,
+) -> Result<EnsembleSpec, JsonError> {
+    if opts.scale_decimals == 0 || opts.scale_decimals > 9 {
+        return Err(JsonError(format!(
+            "scale_decimals must be in 1..=9, got {}",
+            opts.scale_decimals
+        )));
+    }
+    let root = val.as_obj()?;
+    let obj_raw = root
+        .get("objective")
+        .and_then(|v| v.as_str().ok())
+        .unwrap_or("binary");
+    let obj_head = obj_raw.split_whitespace().next().unwrap_or(obj_raw);
+    let objective = if obj_head.starts_with("binary") {
+        EnsembleObjective::Binary
+    } else if obj_head.starts_with("multiclass") {
+        EnsembleObjective::Multiclass
+    } else if obj_head.starts_with("regression")
+        || obj_head == "l2"
+        || obj_head == "l1"
+        || obj_head == "huber"
+        || obj_head == "fair"
+    {
+        EnsembleObjective::Regression
+    } else {
+        return Err(JsonError(format!(
+            "unsupported lightgbm objective '{}'",
+            obj_raw
+        )));
+    };
+
+    let raw_num_class = root
+        .get("num_class")
+        .map(|v| parse_json_int_or_str(v, "num_class"))
+        .transpose()?
+        .unwrap_or(1);
+    let num_class_u = usize::try_from(raw_num_class)
+        .map_err(|_| JsonError(format!("lightgbm num_class {} out of range", raw_num_class)))?;
+    if num_class_u < 1 {
+        return Err(JsonError("lightgbm num_class must be >= 1".to_string()));
+    }
+    if (objective == EnsembleObjective::Multiclass) != (num_class_u >= 2) {
+        return Err(JsonError(format!(
+            "lightgbm objective '{}' mismatches num_class {}",
+            obj_raw, num_class_u
+        )));
+    }
+
+    let num_feature_u = if let Some(mfi) = root.get("max_feature_idx") {
+        let idx = parse_json_int_or_str(mfi, "max_feature_idx")?;
+        if idx < 0 {
+            return Err(JsonError(format!("lightgbm max_feature_idx {} < 0", idx)));
+        }
+        usize::try_from(idx + 1)
+            .map_err(|_| JsonError(format!("lightgbm max_feature_idx {} out of range", idx)))?
+    } else if let Some(fnv) = root.get("feature_names") {
+        let len = fnv.as_arr()?.len();
+        if len == 0 {
+            return Err(JsonError("lightgbm feature_names is empty".to_string()));
+        }
+        len
+    } else {
+        return Err(JsonError(
+            "lightgbm model missing 'max_feature_idx' and 'feature_names'".to_string(),
+        ));
+    };
+
+    let feature_names =
+        normalize_feature_names(root.get("feature_names"), num_feature_u, "lightgbm")?;
+    let classes = normalize_classes(root.get("classes"), objective, num_class_u, "lightgbm")?;
+    let monotone = parse_monotone_opt(
+        root.get("monotone_constraints"),
+        objective,
+        num_feature_u,
+        "lightgbm",
+    )?;
+    let explicit_ranges =
+        parse_optional_ranges(root.get("feature_ranges"), num_feature_u, "lightgbm")?;
+
+    let base_f64 = match root.get("base_score").or_else(|| root.get("init_score")) {
+        Some(JsonValue::Array(arr)) => {
+            if arr.len() != num_class_u {
+                return Err(JsonError(format!(
+                    "lightgbm base_score length {} != num_class {}",
+                    arr.len(),
+                    num_class_u
+                )));
+            }
+            let mut out = Vec::with_capacity(num_class_u);
+            for item in arr {
+                out.push(parse_json_f64_or_str(item, "base_score")?);
+            }
+            out
+        }
+        Some(other) if !matches!(other, JsonValue::Null) => {
+            vec![parse_json_f64_or_str(other, "base_score")?; num_class_u]
+        }
+        _ => vec![0.0; num_class_u],
+    };
+
+    let tree_info = root
+        .get("tree_info")
+        .ok_or_else(|| JsonError("lightgbm model missing 'tree_info'".to_string()))?
+        .as_arr()?;
+    let total_trees = tree_info.len();
+    if total_trees == 0 {
+        return Err(JsonError("lightgbm model has zero trees".to_string()));
+    }
+    if total_trees > MAX_ENSEMBLE_TREES {
+        return Err(JsonError(format!(
+            "lightgbm tree count {} exceeds MAX_ENSEMBLE_TREES ({})",
+            total_trees, MAX_ENSEMBLE_TREES
+        )));
+    }
+    if total_trees % num_class_u != 0 {
+        return Err(JsonError(format!(
+            "lightgbm tree_info count {} is not a multiple of num_class {}",
+            total_trees, num_class_u
+        )));
+    }
+
+    let mut feat_split_min: Vec<Option<f64>> = vec![None; num_feature_u];
+    let mut feat_split_max: Vec<Option<f64>> = vec![None; num_feature_u];
+    let mut score_abs_bound = base_f64.iter().map(|b| b.abs()).fold(0.0f64, f64::max);
+    let mut trees = Vec::with_capacity(total_trees);
+    let mut total_nodes = 0usize;
+
+    #[allow(clippy::too_many_arguments)]
+    fn flatten_lgbm_node(
+        t_idx: usize,
+        node: &JsonValue,
+        depth: usize,
+        feature_names: &[String],
+        scale_decimals: u32,
+        out_nodes: &mut Vec<EnsembleNode>,
+        total_nodes: &mut usize,
+        feat_split_min: &mut [Option<f64>],
+        feat_split_max: &mut [Option<f64>],
+        max_leaf_abs: &mut f64,
+    ) -> Result<usize, JsonError> {
+        if depth > MAX_ENSEMBLE_TREE_DEPTH {
+            return Err(JsonError(format!(
+                "lightgbm tree {} exceeds maximum depth {}",
+                t_idx, MAX_ENSEMBLE_TREE_DEPTH
+            )));
+        }
+        *total_nodes += 1;
+        if *total_nodes > MAX_ENSEMBLE_NODES {
+            return Err(JsonError(format!(
+                "lightgbm total nodes exceeds MAX_ENSEMBLE_NODES ({})",
+                MAX_ENSEMBLE_NODES
+            )));
+        }
+        let nm = node.as_obj()?;
+        if let Some(lv) = nm.get("leaf_value") {
+            let v_f64 = parse_json_f64_or_str(lv, "leaf_value")?;
+            *max_leaf_abs = (*max_leaf_abs).max(v_f64.abs());
+            let my_idx = out_nodes.len();
+            out_nodes.push(EnsembleNode::Leaf {
+                value: quantize_f64_to_decimal(v_f64, scale_decimals)?,
+            });
+            return Ok(my_idx);
+        }
+
+        let f_raw = nm
+            .get("split_feature")
+            .ok_or_else(|| {
+                JsonError(format!(
+                    "lightgbm tree {} node missing 'split_feature'",
+                    t_idx
+                ))
+            })?
+            .as_i128()?;
+        let f_u = usize::try_from(f_raw).map_err(|_| {
+            JsonError(format!(
+                "lightgbm tree {} split_feature {} out of range",
+                t_idx, f_raw
+            ))
+        })?;
+        if f_u >= feature_names.len() {
+            return Err(JsonError(format!(
+                "lightgbm tree {} split_feature {} >= num_feature {}",
+                t_idx,
+                f_u,
+                feature_names.len()
+            )));
+        }
+        let dec = nm
+            .get("decision_type")
+            .and_then(|v| v.as_str().ok())
+            .unwrap_or("<=");
+        if dec != "<=" && dec != "<" {
+            return Err(JsonError(format!(
+                "lightgbm tree {} unsupported decision_type '{}' (only numeric '<=' and '<' supported)",
+                t_idx, dec
+            )));
+        }
+        let thresh_v = nm.get("threshold").ok_or_else(|| {
+            JsonError(format!("lightgbm tree {} node missing 'threshold'", t_idx))
+        })?;
+        let t_f64 = parse_json_f64_or_str(thresh_v, "threshold")?;
+        feat_split_min[f_u] = Some(match feat_split_min[f_u] {
+            Some(prev) => prev.min(t_f64),
+            None => t_f64,
+        });
+        feat_split_max[f_u] = Some(match feat_split_max[f_u] {
+            Some(prev) => prev.max(t_f64),
+            None => t_f64,
+        });
+        let dl = nm
+            .get("default_left")
+            .map(|v| v.as_bool())
+            .transpose()?
+            .unwrap_or(true);
+        let left_v = nm.get("left_child").ok_or_else(|| {
+            JsonError(format!("lightgbm tree {} node missing 'left_child'", t_idx))
+        })?;
+        let right_v = nm.get("right_child").ok_or_else(|| {
+            JsonError(format!(
+                "lightgbm tree {} node missing 'right_child'",
+                t_idx
+            ))
+        })?;
+
+        let my_idx = out_nodes.len();
+        out_nodes.push(EnsembleNode::Leaf {
+            value: "0".to_string(),
+        });
+        let left_idx = flatten_lgbm_node(
+            t_idx,
+            left_v,
+            depth + 1,
+            feature_names,
+            scale_decimals,
+            out_nodes,
+            total_nodes,
+            feat_split_min,
+            feat_split_max,
+            max_leaf_abs,
+        )?;
+        let right_idx = flatten_lgbm_node(
+            t_idx,
+            right_v,
+            depth + 1,
+            feature_names,
+            scale_decimals,
+            out_nodes,
+            total_nodes,
+            feat_split_min,
+            feat_split_max,
+            max_leaf_abs,
+        )?;
+        out_nodes[my_idx] = EnsembleNode::Split {
+            feature: feature_names[f_u].clone(),
+            cmp: dec.to_string(),
+            threshold: quantize_f64_to_decimal(t_f64, scale_decimals)?,
+            left: left_idx,
+            right: right_idx,
+            default_left: dl,
+        };
+        Ok(my_idx)
+    }
+
+    for (t_idx, item) in tree_info.iter().enumerate() {
+        let tm = item.as_obj()?;
+        let structure = tm.get("tree_structure").ok_or_else(|| {
+            JsonError(format!(
+                "lightgbm tree_info[{}] missing 'tree_structure'",
+                t_idx
+            ))
+        })?;
+        let mut out_nodes = Vec::new();
+        let mut max_leaf_abs = 0.0f64;
+        flatten_lgbm_node(
+            t_idx,
+            structure,
+            0,
+            &feature_names,
+            opts.scale_decimals,
+            &mut out_nodes,
+            &mut total_nodes,
+            &mut feat_split_min,
+            &mut feat_split_max,
+            &mut max_leaf_abs,
+        )?;
+        score_abs_bound += max_leaf_abs;
+        let class_index = t_idx % num_class_u;
+        let round_idx = t_idx / num_class_u;
+        let tid = if num_class_u == 1 {
+            format!("r{}", round_idx)
+        } else {
+            format!("r{}_c{}", round_idx, class_index)
+        };
+        trees.push(EnsembleTree {
+            id: tid,
+            class_index,
+            nodes: out_nodes,
+        });
+    }
+
+    let rounds_count = total_trees / num_class_u;
+    let version = root
+        .get("version")
+        .and_then(|v| v.as_str().ok())
+        .filter(|s| !s.is_empty());
+    let source_format = match version {
+        Some(v) => format!("lightgbm/dump_model/{}", v),
+        None => "lightgbm/dump_model".to_string(),
+    };
+    let source_hash = root
+        .get("hash")
+        .and_then(|v| v.as_str().ok())
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string());
+
+    finalize_imported_gbdt(
+        "lightgbm",
+        source_format,
+        source_hash,
+        objective,
+        classes,
+        base_f64,
+        feature_names,
+        monotone,
+        explicit_ranges,
+        feat_split_min,
+        feat_split_max,
+        trees,
+        rounds_count,
+        total_nodes,
+        score_abs_bound,
+        opts,
+    )
+}
+
 fn fallback_range(min_opt: Option<f64>, max_opt: Option<f64>) -> (f64, f64) {
     match (min_opt, max_opt) {
         (Some(lo), Some(hi)) => {
@@ -1298,20 +2035,6 @@ fn fallback_range(min_opt: Option<f64>, max_opt: Option<f64>) -> (f64, f64) {
         }
         _ => (0.0, 1.0),
     }
-}
-
-fn json_to_finite_f64(val: &JsonValue, label: &str) -> Result<f64, JsonError> {
-    let f = match val {
-        JsonValue::Int(n) => *n as f64,
-        JsonValue::RawFloat(s) => s
-            .parse::<f64>()
-            .map_err(|_| JsonError(format!("invalid float in {}: '{}'", label, s)))?,
-        _ => return Err(JsonError(format!("expected numeric value in {}", label))),
-    };
-    if !f.is_finite() {
-        return Err(JsonError(format!("non-finite float in {}", label)));
-    }
-    Ok(f)
 }
 
 /// Exact IEEE-754 `f64` to fixed `10^-decimals` decimal string quantization using exact bit
@@ -1807,7 +2530,7 @@ pub fn compile_ensemble_to_graphula_v1(spec: &EnsembleSpec) -> JsonValue {
                 ])
             }
             EnsembleObjective::Multiclass => {
-                // Exact lowest-index tie-breaking argmax (matching grove's argmax):
+                // Exact lowest-index tie-breaking argmax:
                 // class c wins iff score_c > score_j for j < c and score_c >= score_j for j > c.
                 for c in 0..spec.classes.len().saturating_sub(1) {
                     let mut cmps = Vec::new();
@@ -2814,41 +3537,56 @@ mod tests {
     }
 
     #[test]
-    fn import_grove_handles_omitempty_and_enforces_monotone_and_dag() {
-        let grove_json = r#"{
-            "version": 2,
-            "objective": "binary",
-            "num_class": 1,
-            "num_feature": 2,
-            "base": [-0.25],
-            "learning_rate": 0.1,
-            "feature_names": ["risk", "trust"],
+    fn import_xgboost_and_lightgbm_enforce_monotone_and_dag() {
+        let xgb_json = r#"{
+            "version": [2, 1, 0],
             "classes": ["allow", "block"],
-            "monotone": [1, -1],
-            "ranges": [
-                {"lo": 0.0, "hi": 100.0, "seen": 50, "missing": 0},
-                {"lo": 0.0, "hi": 100.0, "seen": 50, "missing": 0}
-            ],
+            "feature_ranges": [{"lo": 0.0, "hi": 100.0}, {"lo": 0.0, "hi": 100.0}],
             "hash": "abcdef1234567890",
-            "rounds": [
-                [{"nodes": [
-                    {"t": 50.0, "l": 1, "r": 2, "dl": true},
-                    {"leaf": true, "v": -0.5},
-                    {"leaf": true, "v": 0.8}
-                ]}],
-                [{"nodes": [
-                    {"f": 1, "t": 40.0, "l": 1, "r": 2},
-                    {"leaf": true, "v": 0.6},
-                    {"leaf": true, "v": -0.4}
-                ]}]
-            ]
+            "learner": {
+                "feature_names": ["risk", "trust"],
+                "attributes": {"monotone_constraints": "(1,-1)"},
+                "learner_model_param": {
+                    "base_score": "0.5",
+                    "num_class": "0",
+                    "num_feature": "2"
+                },
+                "objective": {"name": "binary:logistic"},
+                "gradient_booster": {
+                    "name": "gbtree",
+                    "model": {
+                        "tree_info": [0, 0],
+                        "trees": [
+                            {
+                                "left_children": [1, -1, -1],
+                                "right_children": [2, -1, -1],
+                                "split_indices": [0, 0, 0],
+                                "split_conditions": [50.0, -0.5, 0.8],
+                                "default_left": [1, 0, 0]
+                            },
+                            {
+                                "left_children": [1, -1, -1],
+                                "right_children": [2, -1, -1],
+                                "split_indices": [1, 0, 0],
+                                "split_conditions": [40.0, 0.6, -0.4],
+                                "default_left": [0, 0, 0]
+                            }
+                        ]
+                    }
+                }
+            }
         }"#;
-        let v = parse_json(grove_json).unwrap();
-        let spec = import_grove_model(&v, &GroveImportOptions::default()).unwrap();
-        assert_eq!(spec.id, "grove-abcdef123456");
-        assert_eq!(spec.trees.len(), 2);
+        let xv = parse_json(xgb_json).unwrap();
+        let xspec = import_xgboost_model(&xv, &GbdtImportOptions::default()).unwrap();
+        assert_eq!(xspec.id, "xgboost-abcdef123456");
+        assert_eq!(xspec.trees.len(), 2);
         assert_eq!(
-            spec.provenance
+            xspec.provenance.as_ref().unwrap().source_format,
+            "xgboost/json/2.1.0"
+        );
+        assert_eq!(
+            xspec
+                .provenance
                 .as_ref()
                 .unwrap()
                 .max_score_error_bound
@@ -2856,26 +3594,80 @@ mod tests {
             Some("3/2000000")
         );
 
-        // Pairwise 2D audit finds all 4 quadrant verdicts and matches exact evaluation
-        let audit = audit_ensemble_pairwise(&spec, "risk", "trust", &[], &[]).unwrap();
-        let am = audit.as_obj().unwrap();
-        assert_eq!(am["x_threshold_count"].as_i128().unwrap(), 1);
-        assert_eq!(am["y_threshold_count"].as_i128().unwrap(), 1);
-        assert!(am["flip_edges"].as_i128().unwrap() > 0);
-        // Nominal point is (50, 50) -> risk<=50 (-0.5), trust>40 (-0.4), base -0.25 => -1.15 (allow).
-        // Moving risk > 50 alone gives -0.25 + 0.8 - 0.4 = +0.15 (block).
-        assert_eq!(am["nominal_verdict"].as_str().unwrap(), "allow");
-        assert!(!matches!(am["cheapest_2d_flip"], JsonValue::Null));
+        let xaudit = audit_ensemble_pairwise(&xspec, "risk", "trust", &[], &[]).unwrap();
+        let xam = xaudit.as_obj().unwrap();
+        assert_eq!(xam["x_threshold_count"].as_i128().unwrap(), 1);
+        assert_eq!(xam["y_threshold_count"].as_i128().unwrap(), 1);
+        assert!(xam["flip_edges"].as_i128().unwrap() > 0);
+        // Nominal point (50, 50): risk<50 false (+0.8), trust<40 false (-0.4), base 0 => +0.4 (block)
+        assert_eq!(xam["nominal_verdict"].as_str().unwrap(), "block");
+        assert!(!matches!(xam["cheapest_2d_flip"], JsonValue::Null));
 
-        // Shared child DAG is rejected fail-closed
-        let bad_dag = grove_json.replace(r#""l": 1, "r": 2"#, r#""l": 1, "r": 1"#);
+        // Shared child DAG in XGBoost is rejected fail-closed
+        let bad_dag = xgb_json.replace("[2, -1, -1]", "[1, -1, -1]");
         let bv = parse_json(&bad_dag).unwrap();
-        assert!(import_grove_model(&bv, &GroveImportOptions::default()).is_err());
+        assert!(import_xgboost_model(&bv, &GbdtImportOptions::default()).is_err());
 
-        // Monotone violation is rejected fail-closed
-        let bad_mono = grove_json.replace(r#""monotone": [1, -1]"#, r#""monotone": [-1, -1]"#);
+        // Monotone violation in XGBoost is rejected fail-closed
+        let bad_mono = xgb_json.replace("(1,-1)", "(-1,-1)");
         let bmv = parse_json(&bad_mono).unwrap();
-        assert!(import_grove_model(&bmv, &GroveImportOptions::default()).is_err());
+        assert!(import_xgboost_model(&bmv, &GbdtImportOptions::default()).is_err());
+
+        // LightGBM dump_model() import + monotone enforcement
+        let lgbm_json = r#"{
+            "name": "tree",
+            "version": "v4",
+            "objective": "binary sigmoid:1",
+            "num_class": 1,
+            "max_feature_idx": 1,
+            "feature_names": ["risk", "trust"],
+            "classes": ["allow", "block"],
+            "base_score": -0.25,
+            "monotone_constraints": [1, -1],
+            "feature_ranges": [{"lo": 0.0, "hi": 100.0}, {"lo": 0.0, "hi": 100.0}],
+            "tree_info": [
+                {
+                    "tree_index": 0,
+                    "tree_structure": {
+                        "split_feature": 0,
+                        "threshold": 50.0,
+                        "decision_type": "<=",
+                        "default_left": true,
+                        "left_child": {"leaf_value": -0.5},
+                        "right_child": {"leaf_value": 0.8}
+                    }
+                },
+                {
+                    "tree_index": 1,
+                    "tree_structure": {
+                        "split_feature": 1,
+                        "threshold": 40.0,
+                        "decision_type": "<=",
+                        "default_left": false,
+                        "left_child": {"leaf_value": 0.6},
+                        "right_child": {"leaf_value": -0.4}
+                    }
+                }
+            ]
+        }"#;
+        let lv = parse_json(lgbm_json).unwrap();
+        let lspec = import_lightgbm_model(&lv, &GbdtImportOptions::default()).unwrap();
+        assert_eq!(lspec.trees.len(), 2);
+        assert_eq!(
+            lspec.provenance.as_ref().unwrap().source_format,
+            "lightgbm/dump_model/v4"
+        );
+        let laudit = audit_ensemble_pairwise(&lspec, "risk", "trust", &[], &[]).unwrap();
+        assert_eq!(
+            laudit.as_obj().unwrap()["nominal_verdict"]
+                .as_str()
+                .unwrap(),
+            "allow"
+        );
+
+        let bad_lgbm_mono = lgbm_json.replace("[1, -1]", "[-1, -1]");
+        let blmv = parse_json(&bad_lgbm_mono).unwrap();
+        assert!(import_lightgbm_model(&blmv, &GbdtImportOptions::default()).is_err());
     }
 
     #[test]

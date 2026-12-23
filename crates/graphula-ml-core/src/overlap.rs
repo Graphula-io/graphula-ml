@@ -1,5 +1,5 @@
 //! Order-independent canonical JSONL row fingerprinting and train/eval overlap leakage detection.
-//! Inspired by `netstar-labs/grove`'s provenance overlap sketch: catches accidental reuse of
+//! Canonical row-hash overlap & data-leakage detector: catches accidental reuse of
 //! training/calibration records inside held-out, test, or trial JSONL files even when row IDs
 //! are renamed or row order is shuffled.
 

@@ -122,24 +122,43 @@ if "<svg " not in html or "Joint-Only Verdicts" not in html:
     raise SystemExit("viz HTML missing expected SVG or 2D joint-only section")
 PY
 
-echo "[M3] Verifying zero-dependency MCP stdio JSON-RPC 2.0 round-trip..."
-printf '%s\n%s\n%s\n' \
+echo "[M3] Verifying author-time policy-verify cliff sign-off loop..."
+"$ML_BIN" verify-policy "$ROOT/fixtures/rlvr_code_reward.json" \
+  --output verdict \
+  --graphula-bin "$G_BIN" \
+  --json > "$TMP_DIR/verify_policy.json"
+
+PYTHONDONTWRITEBYTECODE=1 python3 - "$TMP_DIR/verify_policy.json" <<'PY'
+import json, pathlib, sys
+d = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
+if d.get("schema") != "graphula.ml.policy_signoff/v1" or d.get("status") != "ready_for_signoff":
+    raise SystemExit(f"unexpected verify-policy result: {d}")
+if d.get("signoff_card_count", 0) < 1:
+    raise SystemExit(f"expected cliff signoff cards: {d}")
+PY
+
+echo "[M3] Verifying zero-dependency MCP stdio JSON-RPC 2.0 round-trip (incl. inline ml.verify_policy)..."
+printf '%s\n%s\n%s\n%s\n' \
   '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' \
   '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}' \
   "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"ml.audit_ensemble\",\"arguments\":{\"spec_path\":\"$ROOT/fixtures/risk_ensemble.json\",\"axis_x\":\"anomaly_score\",\"axis_y\":\"burst_count\"}}}" \
+  '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"ml.verify_policy","arguments":{"spec_json":"{\"schema\":\"graphula.ml.tree/v1\",\"id\":\"bad-draft\",\"features\":[{\"name\":\"x\",\"min\":0,\"max\":10,\"default\":5}],\"root\":{\"feature\":\"x\",\"cmp\":\"<=\",\"threshold\":5.5,\"left\":{\"leaf\":\"a\"},\"right\":{\"leaf\":\"b\"}}}"}}}' \
   | "$ML_BIN" mcp --graphula-bin "$G_BIN" > "$TMP_DIR/mcp_out.jsonl"
 
 PYTHONDONTWRITEBYTECODE=1 python3 - "$TMP_DIR/mcp_out.jsonl" <<'PY'
 import json, pathlib, sys
 lines = [json.loads(ln) for ln in pathlib.Path(sys.argv[1]).read_text(encoding="utf-8").splitlines() if ln.strip()]
-if len(lines) != 3:
-    raise SystemExit(f"expected 3 JSON-RPC responses, got {len(lines)}")
+if len(lines) != 4:
+    raise SystemExit(f"expected 4 JSON-RPC responses, got {len(lines)}")
 if lines[0]["result"]["protocolVersion"] != "2025-11-25":
     raise SystemExit(f"unexpected MCP protocolVersion: {lines[0]}")
-if len(lines[1]["result"]["tools"]) != 8:
-    raise SystemExit(f"expected 8 MCP tools, got {len(lines[1]['result']['tools'])}")
+if len(lines[1]["result"]["tools"]) != 9:
+    raise SystemExit(f"expected 9 MCP tools, got {len(lines[1]['result']['tools'])}")
 if lines[2]["result"]["structuredContent"]["joint_only_verdicts"] != ["block"]:
     raise SystemExit(f"unexpected MCP tool result: {lines[2]}")
+sc4 = lines[3]["result"]["structuredContent"]
+if sc4.get("status") != "needs_repair" or not sc4.get("repair_diagnostics"):
+    raise SystemExit(f"expected inline ml.verify_policy needs_repair on float draft: {sc4}")
 PY
 
 echo "[M3] PASS"

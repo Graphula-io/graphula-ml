@@ -290,16 +290,24 @@ func TestEndToEndSDK(t *testing.T) {
 		t.Fatalf("expected error on negative MinDiscordant")
 	}
 
-	// 14. M2: ImportGrove, CompileEnsemble, AuditEnsemble
-	groveFixture := filepath.Join(root, "fixtures/grove_risk_model.json")
-	ovFixture := filepath.Join(root, "fixtures/grove_policy_overrides.json")
-	imported, err := c.ImportGrove(ctx, groveFixture, GroveImportOptions{
-		ID:            "go-grove-risk",
+	// 14. M2: ImportXGBoost, ImportLightGBM, CompileEnsemble, AuditEnsemble
+	xgbFixture := filepath.Join(root, "fixtures/xgb_risk_model.json")
+	lgbmFixture := filepath.Join(root, "fixtures/lgbm_risk_model.json")
+	ovFixture := filepath.Join(root, "fixtures/gbdt_policy_overrides.json")
+	imported, err := c.ImportXGBoost(ctx, xgbFixture, GbdtImportOptions{
+		ID:            "go-xgb-risk",
 		ScaleDecimals: 6,
 		OverridesPath: ovFixture,
 	})
 	if err != nil {
-		t.Fatalf("ImportGrove failed: %v", err)
+		t.Fatalf("ImportXGBoost failed: %v", err)
+	}
+	if _, err := c.ImportLightGBM(ctx, lgbmFixture, GbdtImportOptions{
+		ID:            "go-lgbm-risk",
+		ScaleDecimals: 6,
+		OverridesPath: ovFixture,
+	}); err != nil {
+		t.Fatalf("ImportLightGBM failed: %v", err)
 	}
 	impPath := filepath.Join(t.TempDir(), "imported.json")
 	if err := os.WriteFile(impPath, imported, 0o600); err != nil {
@@ -343,7 +351,7 @@ func TestEndToEndSDK(t *testing.T) {
 	if confRep.CalibrationUnresolved != 1 || confRep.CalibrationOutsideScope != 1 || confRep.ScoreNode != "reward_score" {
 		t.Fatalf("expected epistemic conformal metadata, got %+v", confRep)
 	}
-	if _, err := c.ImportGrove(ctx, groveFixture, GroveImportOptions{ScaleDecimals: -1}); err == nil {
+	if _, err := c.ImportXGBoost(ctx, xgbFixture, GbdtImportOptions{ScaleDecimals: -1}); err == nil {
 		t.Fatalf("expected error for negative ScaleDecimals")
 	}
 	if _, err := c.CalibrateMulti(ctx, rubricFixture, calibFixture, []string{"weight_correctness", "pass_threshold"}, "verdict", "pass", CalibrateMultiOptions{Restarts: -1}); err == nil {
@@ -395,5 +403,13 @@ func TestEndToEndSDK(t *testing.T) {
 	}
 	if !strings.Contains(html, "<svg ") || strings.Contains(html, "<script") {
 		t.Fatalf("unexpected Viz HTML output")
+	}
+
+	pvRaw, err := c.VerifyPolicy(ctx, rubricFixture, PolicyVerifyOptions{Output: "verdict"})
+	if err != nil {
+		t.Fatalf("VerifyPolicy failed: %v", err)
+	}
+	if !strings.Contains(string(pvRaw), `"ready_for_signoff"`) || !strings.Contains(string(pvRaw), `"signoff_cards"`) {
+		t.Fatalf("unexpected VerifyPolicy output: %s", string(pvRaw))
 	}
 }

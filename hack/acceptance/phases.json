@@ -15,7 +15,7 @@
     },
     {
       "id": "M2",
-      "title": "Multi-Tree Ensemble Compiler & Native Grove Bridge",
+      "title": "Multi-Tree Ensemble Compiler & Zero-Dep GBDT Importers",
       "status": "done",
       "gate": "hack/acceptance/m2.sh"
     },

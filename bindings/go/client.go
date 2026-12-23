@@ -149,8 +149,8 @@ type CalibrateReport struct {
 	Tune         TuneSummary         `json:"tune"`
 }
 
-// GroveImportOptions configures importing a public netstar-labs/grove v1/v2 model JSON.
-type GroveImportOptions struct {
+// GbdtImportOptions configures importing a standard XGBoost or LightGBM JSON model.
+type GbdtImportOptions struct {
 	ID            string
 	Title         string
 	ScaleDecimals int // 0 uses CLI default (6)
@@ -725,9 +725,8 @@ func (c *Client) CompileEnsemble(ctx context.Context, ensemblePath string) (json
 	return raw, nil
 }
 
-// ImportGrove imports a public netstar-labs/grove v1/v2 model JSON into exact graphula.ml.ensemble/v1 JSON.
-func (c *Client) ImportGrove(ctx context.Context, groveModelPath string, opts GroveImportOptions) (json.RawMessage, error) {
-	args := []string{"import-grove", groveModelPath}
+func (c *Client) importGBDT(ctx context.Context, subcmd, modelPath string, opts GbdtImportOptions) (json.RawMessage, error) {
+	args := []string{subcmd, modelPath}
 	if opts.ID != "" {
 		args = append(args, "--id", opts.ID)
 	}
@@ -755,9 +754,19 @@ func (c *Client) ImportGrove(ctx context.Context, groveModelPath string, opts Gr
 	}
 	var raw json.RawMessage
 	if err := json.Unmarshal(out, &raw); err != nil {
-		return nil, fmt.Errorf("decode import-grove JSON: %w", err)
+		return nil, fmt.Errorf("decode %s JSON: %w", subcmd, err)
 	}
 	return raw, nil
+}
+
+// ImportXGBoost imports a standard XGBoost JSON model into exact graphula.ml.ensemble/v1 JSON.
+func (c *Client) ImportXGBoost(ctx context.Context, modelPath string, opts GbdtImportOptions) (json.RawMessage, error) {
+	return c.importGBDT(ctx, "import-xgboost", modelPath, opts)
+}
+
+// ImportLightGBM imports a standard LightGBM dump_model() JSON into exact graphula.ml.ensemble/v1 JSON.
+func (c *Client) ImportLightGBM(ctx context.Context, modelPath string, opts GbdtImportOptions) (json.RawMessage, error) {
+	return c.importGBDT(ctx, "import-lightgbm", modelPath, opts)
 }
 
 // AuditEnsemble runs an exact 2D pairwise interaction audit on a graphula.ml.ensemble/v1 spec.
@@ -969,6 +978,55 @@ func (c *Client) Viz(ctx context.Context, inputPath string, opts VizOptions) (st
 		return "", err
 	}
 	return string(out), nil
+}
+
+// PolicyVerifyOptions configures author-time policy verification and cliff sign-off card synthesis.
+type PolicyVerifyOptions struct {
+	Output              string
+	Params              map[string]string
+	Circumstances       map[string]string
+	RequireCitations    bool
+	StrictMissingGuards bool
+}
+
+// VerifyPolicy runs compiler-verified policy checks and emits graphula.ml.policy_signoff/v1 JSON.
+func (c *Client) VerifyPolicy(ctx context.Context, inputPath string, opts PolicyVerifyOptions) (json.RawMessage, error) {
+	args := []string{"verify-policy", inputPath}
+	if opts.Output != "" {
+		if err := validateKey("output", opts.Output); err != nil {
+			return nil, err
+		}
+		args = append(args, "--output", opts.Output)
+	}
+	for _, k := range sortedKeys(opts.Params) {
+		if err := validateKey("param", k); err != nil {
+			return nil, err
+		}
+		args = append(args, "--param", fmt.Sprintf("%s=%s", k, opts.Params[k]))
+	}
+	for _, k := range sortedKeys(opts.Circumstances) {
+		if err := validateKey("circumstance", k); err != nil {
+			return nil, err
+		}
+		args = append(args, "--circumstance", fmt.Sprintf("%s=%s", k, opts.Circumstances[k]))
+	}
+	if opts.RequireCitations {
+		args = append(args, "--require-citations")
+	}
+	if opts.StrictMissingGuards {
+		args = append(args, "--strict-missing-guards")
+	}
+	args = c.appendGraphulaBin(args)
+	args = append(args, "--json")
+	out, err := c.run(ctx, args...)
+	if err != nil {
+		return nil, err
+	}
+	var raw json.RawMessage
+	if err := json.Unmarshal(out, &raw); err != nil {
+		return nil, fmt.Errorf("decode verify-policy JSON: %w", err)
+	}
+	return raw, nil
 }
 
 func sortedKeys(m map[string]string) []string {

@@ -10,12 +10,13 @@ use graphula_ml_core::driver::{
     resolve_graphula_bin, CalibrateMultiOptions, CalibrateOptions,
 };
 use graphula_ml_core::ensemble::{
-    audit_ensemble_pairwise, compile_ensemble_to_graphula_v1, ensemble_to_json, import_grove_model,
-    parse_circumstances_and_overrides, parse_ensemble_spec, GroveImportOptions,
-    DEFAULT_GROVE_SCALE_DECIMALS, ENSEMBLE_SCHEMA_V1,
+    audit_ensemble_pairwise, compile_ensemble_to_graphula_v1, ensemble_to_json,
+    import_lightgbm_model, import_xgboost_model, parse_circumstances_and_overrides,
+    parse_ensemble_spec, GbdtImportOptions, DEFAULT_GBDT_SCALE_DECIMALS, ENSEMBLE_SCHEMA_V1,
 };
 use graphula_ml_core::json::{parse_json, JsonValue};
 use graphula_ml_core::mcp::McpServer;
+use graphula_ml_core::policy_verify::{verify_policy_file, PolicyVerifyOptions};
 use graphula_ml_core::report::{explain_why, render_viz_html, VizOptions, WhyOptions};
 use graphula_ml_core::rubric::{
     compile_rubric_to_graphula_v1, parse_rubric_spec, RUBRIC_SCHEMA_V1,
@@ -37,7 +38,8 @@ fn usage() {
            graphula-ml compile-tree <tree.json> [--out <graph.json>]\n\
            graphula-ml compile-rubric <rubric.json> [--out <graph.json>]\n\
            graphula-ml compile-ensemble <ensemble.json> [--out <graph.json>]\n\
-           graphula-ml import-grove <grove_model.json> [--id name] [--title text] [--scale-decimals 6] [--margin q] [--enforce-ranges] [--overrides policy.json] [--out <ensemble.json>]\n\
+           graphula-ml import-xgboost <xgb_model.json> [--id name] [--title text] [--scale-decimals 6] [--margin q] [--enforce-ranges] [--overrides policy.json] [--out <ensemble.json>]\n\
+           graphula-ml import-lightgbm <lgbm_model.json> [--id name] [--title text] [--scale-decimals 6] [--margin q] [--enforce-ranges] [--overrides policy.json] [--out <ensemble.json>]\n\
            graphula-ml audit-ensemble <ensemble.json> --axis-x <feat> --axis-y <feat> [--param k=v]... [--circumstance k=v]... [--json]\n\
            graphula-ml audit-reward <spec.json> [--param k=v]... [--circumstance k=v]... [--output id]... [--graphula-bin path] [--json]\n\
            graphula-ml mine-boundary <spec.json> --input <rows.jsonl> --axis <param> --output <node> --target <expr> [--step val] [--graphula-bin path] [--json]\n\
@@ -54,6 +56,7 @@ fn usage() {
                                    [--param k=v]... [--circumstance k=v]... [--strict-missing] [--graphula-bin path] [--json]\n\
            graphula-ml why <spec.json> --output <node> [--param k=v]... [--circumstance k=v]... [--axis p] [--target expr] [--radius q] [--strict-missing] [--graphula-bin path] [--json]\n\
            graphula-ml viz <spec.json> --output <node> [--out <report.html>] [--param k=v]... [--circumstance k=v]... [--axis p] [--axis-x px --axis-y py] [--strict-missing] [--graphula-bin path]\n\
+           graphula-ml verify-policy <spec.json> [--output <node>] [--param k=v]... [--circumstance k=v]... [--require-citations] [--strict-missing-guards] [--graphula-bin path] [--json]\n\
            graphula-ml trial-gate <incumbent.json> <candidate.json> --output <node>\n\
                                   [--safety-invariant circ=val=>verdict]... [--axis param] [--replay rows.jsonl] [--max-blast-radius q]\n\
                                   [--trials paired.jsonl] [--max-capital q] [--min-discordant N] [--alpha q] [--graphula-bin path] [--json]\n\
@@ -711,17 +714,19 @@ fn run(args: &[String]) -> Result<(), String> {
             let compiled = compile_ensemble_to_graphula_v1(&spec);
             write_or_print(out_path.as_deref(), &compiled.to_json_string())
         }
-        "import-grove" => {
+        "import-xgboost" | "import-lightgbm" => {
+            let cmd = args[0].as_str();
+            let is_xgb = cmd == "import-xgboost";
             if args.len() < 2 || is_help_flag(&args[1]) {
                 if args.get(1).map(|s| is_help_flag(s)).unwrap_or(false) {
                     usage();
                     return Ok(());
                 }
-                return Err("import-grove requires <grove_model.json>".to_string());
+                return Err(format!("{} requires <model.json>", cmd));
             }
             let input = &args[1];
-            let mut opts = GroveImportOptions {
-                scale_decimals: DEFAULT_GROVE_SCALE_DECIMALS,
+            let mut opts = GbdtImportOptions {
+                scale_decimals: DEFAULT_GBDT_SCALE_DECIMALS,
                 ..Default::default()
             };
             let mut overrides_path: Option<String> = None;
@@ -779,7 +784,11 @@ fn run(args: &[String]) -> Result<(), String> {
             }
             let raw = fs::read_to_string(input).map_err(|e| format!("read error: {}", e))?;
             let val = parse_json(&raw).map_err(|e| e.0)?;
-            let spec = import_grove_model(&val, &opts).map_err(|e| e.0)?;
+            let spec = if is_xgb {
+                import_xgboost_model(&val, &opts).map_err(|e| e.0)?
+            } else {
+                import_lightgbm_model(&val, &opts).map_err(|e| e.0)?
+            };
             let out_json = ensemble_to_json(&spec);
             write_or_print(out_path.as_deref(), &out_json.to_json_string())
         }
@@ -1059,6 +1068,61 @@ fn run(args: &[String]) -> Result<(), String> {
                 let _ = write_line(&mut stdout, &rep.to_json_string())?;
             } else {
                 print_conformal_human(&mut stdout, &rep)?;
+            }
+            Ok(())
+        }
+        "verify-policy" => {
+            if args.len() < 2 || is_help_flag(&args[1]) {
+                if args.get(1).map(|s| is_help_flag(s)).unwrap_or(false) {
+                    usage();
+                    return Ok(());
+                }
+                return Err("verify-policy requires <spec.json>".to_string());
+            }
+            let input = Path::new(&args[1]);
+            let mut opts = PolicyVerifyOptions::default();
+            let mut bin_override: Option<String> = None;
+            let mut as_json = false;
+            let mut i = 2;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--output" => {
+                        i += 1;
+                        opts.output = Some(args.get(i).ok_or("--output requires node")?.clone());
+                    }
+                    "--param" => {
+                        i += 1;
+                        opts.params
+                            .push(parse_kv(args.get(i).ok_or("--param requires k=v")?)?);
+                    }
+                    "--circumstance" => {
+                        i += 1;
+                        opts.circumstances
+                            .push(parse_kv(args.get(i).ok_or("--circumstance requires k=v")?)?);
+                    }
+                    "--require-citations" => opts.require_citations = true,
+                    "--strict-missing-guards" => opts.strict_missing_guards = true,
+                    "--graphula-bin" => {
+                        i += 1;
+                        bin_override =
+                            Some(args.get(i).ok_or("--graphula-bin requires path")?.clone());
+                    }
+                    "--json" => as_json = true,
+                    "-h" | "--help" => {
+                        usage();
+                        return Ok(());
+                    }
+                    other => return Err(format!("unknown flag '{}'", other)),
+                }
+                i += 1;
+            }
+            let bin = resolve_graphula_bin(bin_override.as_deref());
+            let rep = verify_policy_file(&bin, input, &opts)?;
+            let mut stdout = io::stdout().lock();
+            if as_json {
+                let _ = write_line(&mut stdout, &rep.to_json_string())?;
+            } else {
+                print_verify_policy_human(&mut stdout, &rep)?;
             }
             Ok(())
         }
@@ -1749,6 +1813,63 @@ fn print_why_human(out: &mut impl Write, rep: &JsonValue) -> Result<(), String> 
                 out,
                 &format!("  pruned_zero_influence_axes: {}", names.join(", ")),
             )?;
+        }
+    }
+    Ok(())
+}
+
+fn print_verify_policy_human(out: &mut impl Write, rep: &JsonValue) -> Result<(), String> {
+    let m = rep.as_obj().map_err(|e| e.0)?;
+    let status = m.get("status").and_then(|v| v.as_str().ok()).unwrap_or("");
+    let gid = m
+        .get("graph_id")
+        .and_then(|v| v.as_str().ok())
+        .unwrap_or("<invalid>");
+    let cards = m
+        .get("signoff_cards")
+        .and_then(|v| v.as_arr().ok())
+        .map(|a| a.as_slice())
+        .unwrap_or(&[]);
+    let diags = m
+        .get("repair_diagnostics")
+        .and_then(|v| v.as_arr().ok())
+        .map(|a| a.as_slice())
+        .unwrap_or(&[]);
+    let _ = write_line(
+        out,
+        &format!(
+            "Graphula-ML Policy Verification — {} (status={}, signoff_cards={}, diagnostics={})",
+            gid,
+            status,
+            cards.len(),
+            diags.len()
+        ),
+    )?;
+    for d in diags {
+        if let Ok(dm) = d.as_obj() {
+            let sev = dm
+                .get("severity")
+                .and_then(|v| v.as_str().ok())
+                .unwrap_or("");
+            let code = dm.get("code").and_then(|v| v.as_str().ok()).unwrap_or("");
+            let msg = dm
+                .get("message")
+                .and_then(|v| v.as_str().ok())
+                .unwrap_or("");
+            let _ = write_line(out, &format!("  [{}] {}: {}", sev, code, msg))?;
+        }
+    }
+    for c in cards {
+        if let Ok(cm) = c.as_obj() {
+            let cid = cm
+                .get("card_id")
+                .and_then(|v| v.as_str().ok())
+                .unwrap_or("");
+            let q = cm
+                .get("question")
+                .and_then(|v| v.as_str().ok())
+                .unwrap_or("");
+            let _ = write_line(out, &format!("  {}: {}", cid, q))?;
         }
     }
     Ok(())
