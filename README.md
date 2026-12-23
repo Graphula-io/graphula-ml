@@ -20,6 +20,8 @@
 
 **Graphula-ML** is an Apache-2.0 ML/LLM evaluation, RLVR reward-auditing, decision-tree compilation, boundary-mining, and continuous calibration layer built strictly on top of public [Graphula](https://github.com/Graphula-io/graphula) (`graphula/v1`).
 
+> **Looking for when to use ML vs. Graphula, how messy data fits, or which command to run?** See the hosted **[Use Cases](https://graphula-io.github.io/graphula/#use-cases)**, **[Two Kinds of Messy Data](https://graphula-io.github.io/graphula/#messy-data)**, and **[Problem → Command Cookbook](https://graphula-io.github.io/graphula/#cookbook)**.
+
 Instead of tuning post-model weights on a coarse grid or silently coercing missing judge signals to `0`, Graphula-ML compiles your scoring rubrics and axis-aligned decision trees into exact, zero-float `graphula/v1` graphs and invokes public `graphula` to prove:
 
 - **Where every discontinuous reward cliff and label flip sits** across all declared bounded signals and tunables (`audit-reward`).
@@ -28,8 +30,8 @@ Instead of tuning post-model weights on a coarse grid or silently coercing missi
 - **The exact continuous rational interval maximizing F1, precision, recall, accuracy, or cost**, rejecting fragile single-point spikes via `--min-margin`, `--folds` consensus, and `--held-out` validation (`calibrate`).
 - **Exact verdict and flip probabilities under noisy inputs or confidence distributions** over 1D histograms and 2D noise boxes, with zero Monte Carlo sampling (`uncertainty`).
 - **Pre-trial safety checks and exact paired live-trial promotion verdicts** (`PROMOTE` / `HOLD` / `REJECT`) combining 1D per-axis safety-override invariance checks (rejecting unbounded parameters), blast-radius diffs, hard capital-cap enforcement, and exact binomial sign-test combinatorics (`trial-gate`).
-- **Exact multi-tree GBDT ensemble compilation, native Apache-2.0 `netstar-labs/grove` v1/v2 import, and 2D pairwise interaction auditing** (`import-grove`, `compile-ensemble`, `audit-ensemble`), detecting joint-only verdicts invisible to 1D slices and recording provable worst-case quantization error bounds.
-- **Exact arbitrary-precision Mondrian/marginal conformal prediction, canonical row-hash leakage guards, M9 multi-parameter descent, unified `why` cards, zero-JS CSP HTML/SVG `viz` reports, and a zero-dependency JSON-RPC 2.0 `mcp` server** (`conformal`, `--fail-on-overlap`, `calibrate-multi`, `why`, `viz`, `mcp`).
+- **Exact multi-tree GBDT ensemble compilation, zero-dependency XGBoost JSON and LightGBM `dump_model()` import, and 2D pairwise interaction auditing** (`import-xgboost`, `import-lightgbm`, `compile-ensemble`, `audit-ensemble`), detecting joint-only verdicts invisible to 1D slices and recording provable worst-case quantization error bounds.
+- **Exact arbitrary-precision Mondrian/marginal conformal prediction, canonical row-hash leakage guards, M9 multi-parameter descent, unified `why` cards, zero-JS CSP HTML/SVG `viz` reports, compiler-verified policy sign-off (`verify-policy`), and a zero-dependency JSON-RPC 2.0 `mcp` server** (`conformal`, `--fail-on-overlap`, `calibrate-multi`, `why`, `viz`, `verify-policy`, `mcp`).
 
 <!-- markframe:block:prerelease-notice:start -->
 <p align="center">
@@ -255,12 +257,15 @@ graphula validate /tmp/risk_tree.json --json
 </details>
 
 <details>
-<summary><strong>7. Import a <code>netstar-labs/grove</code> GBDT ensemble &amp; audit 2D pairwise synergy (M2)</strong></summary>
+<summary><strong>7. Import an XGBoost or LightGBM GBDT ensemble &amp; audit 2D pairwise synergy (M2)</strong></summary>
 
 ```sh
-./target/release/graphula-ml import-grove fixtures/grove_risk_model.json \
-  --overrides fixtures/grove_policy_overrides.json \
-  --out /tmp/grove_ensemble.json
+./target/release/graphula-ml import-xgboost fixtures/xgb_risk_model.json \
+  --overrides fixtures/gbdt_policy_overrides.json \
+  --out /tmp/xgb_ensemble.json
+./target/release/graphula-ml import-lightgbm fixtures/lgbm_risk_model.json \
+  --overrides fixtures/gbdt_policy_overrides.json \
+  --out /tmp/lgbm_ensemble.json
 ./target/release/graphula-ml audit-ensemble fixtures/risk_ensemble.json \
   --axis-x anomaly_score \
   --axis-y burst_count

@@ -2,7 +2,7 @@
 
 Status: `v0.1.0-alpha.0` (verified locally across `M0`–`M3`).
 
-Graphula-ML defines four exact input schemas (`graphula.ml.tree/v1`, `graphula.ml.rubric/v1`, `graphula.ml.ensemble/v1`, and `graphula.ml.dist/v1`), an explicit float-to-exact quantization importer for Apache-2.0 `netstar-labs/grove` v1/v2 JSON models (`import-grove`), paired trial JSONL records targeting public [Graphula](https://github.com/Graphula-io/graphula) `graphula/v1`, and canonical JSON output schemas produced by its auditing, boundary-mining, calibration, multi-parameter descent, uncertainty, conformal, explanation, and trial-gating commands (plus standalone zero-JS CSP HTML/SVG `viz` reports and a zero-dependency JSON-RPC 2.0 `mcp` server).
+Graphula-ML defines four exact input schemas (`graphula.ml.tree/v1`, `graphula.ml.rubric/v1`, `graphula.ml.ensemble/v1`, and `graphula.ml.dist/v1`), explicit zero-dependency float-to-exact quantization importers for standard XGBoost JSON (`import-xgboost`) and LightGBM `dump_model()` JSON (`import-lightgbm`), paired trial JSONL records targeting public [Graphula](https://github.com/Graphula-io/graphula) `graphula/v1`, and canonical JSON output schemas produced by its auditing, boundary-mining, calibration, multi-parameter descent, uncertainty, conformal, explanation, author-time policy verification (`verify-policy`), and trial-gating commands (plus standalone zero-JS CSP HTML/SVG `viz` reports and a zero-dependency JSON-RPC 2.0 `mcp` server).
 
 ## 1. Exact Scalar Rule (Global Invariant)
 
@@ -198,7 +198,7 @@ Each line represents one paired live trial where incumbent and candidate ran sid
 
 ---
 
-## 7. Multi-Tree Additive Ensembles & Native `grove` Bridge (M2)
+## 7. Multi-Tree Additive Ensembles & Zero-Dep GBDT Importers (M2)
 
 ### Input Schema: `graphula.ml.ensemble/v1`
 
@@ -221,9 +221,9 @@ Represents a bounded additive axis-aligned decision-tree ensemble (binary, multi
 
 Compilation (`compile-ensemble`) emits each tree as its own `graphula/v1` DAG node (`tree_0`, …) and folds sums via a balanced binary `add` tree (`O(log T)` AST depth), exposing `raw_score` (or `raw_score_<channel_index>` for multiclass) and `verdict`. Epistemic precedence on `verdict` is strictly unified across compilation, direct evaluation, and pairwise auditing: (1) `outside_scope` circumstance overrides, (2) hard non-`outside_scope` circumstance overrides (non-regression; regression rejects non-`outside_scope` overrides fail-closed), (3) missing required feature (`unresolved`), (4) `enforce_training_ranges` (`outside_scope`), (5) margin cut / argmax.
 
-### Explicit Quantization Boundary: `import-grove`
+### Explicit Quantization Boundaries: `import-xgboost` & `import-lightgbm`
 
-`import-grove` converts Apache-2.0 `netstar-labs/grove` v1/v2 `model.json` exports (handling Go `omitempty` zero fields) into exact `graphula.ml.ensemble/v1` by uniformly quantizing thresholds and leaf values onto `10^-d` (`--scale-decimals`, default `6`) via exact IEEE-754 bit decoding and single integer round-half-away-from-zero (`ExactUint`, zero `f64` scaling/double-rounding). It enforces DAG single-parent topology and exact monotone constraints (`monotone: [-1|0|+1]`) fail-closed, preserves `default_left` metadata (while evaluating missing features to `unresolved` per §1.1), and records the exact worst-case raw-score error bound `(1 + rounds) / (2 * 10^d)` (for inputs following the same split path) in `provenance.max_score_error_bound`.
+`import-xgboost` (standard XGBoost `save_model("model.json")` `gbtree`/`dart` JSON) and `import-lightgbm` (standard LightGBM `booster.dump_model()` JSON) convert float-based tree ensembles into exact `graphula.ml.ensemble/v1` by uniformly quantizing thresholds and leaf values onto `10^-d` (`--scale-decimals`, default `6`) via exact IEEE-754 bit decoding and single integer round-half-away-from-zero (`ExactUint`, zero `f64` scaling/double-rounding). Both enforce DAG single-parent topology and exact monotone constraints (`monotone: [-1|0|+1]`) fail-closed, preserve `default_left` metadata (while evaluating missing features to `unresolved` per §1.1), and record the exact worst-case raw-score error bound `(1 + rounds) / (2 * 10^d)` (for inputs following the same split path) in `provenance.max_score_error_bound`.
 
 ### Output Schema: `graphula.ml.ensemble_audit/v1` (`audit-ensemble --json`)
 
@@ -257,6 +257,12 @@ Wraps Graphula M9 `graphula descent` over `>= 2` coupled parameters, preserving 
 - `why` unifies exact `graphula explain`, `rank-axes` (including `pruned_zero_influence_axes`), optional nearest 1D `flip`, and optional 1D noise-box `uncertainty` into one verdict card.
 - `viz` renders a single-file, zero-JavaScript, zero-CDN HTML/SVG report with `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">`, automatic light/dark theming, SVG axis sensitivity bars, SVG 1D regime sweep, optional SVG 2D pairwise interaction grid, and accessible HTML tables.
 
+### Output Schema: `graphula.ml.policy_signoff/v1` (`verify-policy --json` & MCP `ml.verify_policy`)
+
+Author-time compiler-verified NL-to-policy check and sign-off generator:
+- Compiles and validates any candidate `graphula/v1`, rubric, tree, or ensemble draft (from file or inline `spec_json` over MCP), returning structured `repair_diagnostics[]` (`code`, `severity`, `message`, `hint`) whenever parsing, exact-scalar enforcement, or `graphula validate` fails.
+- Audits node-level `cite` provenance (`--require-citations`), probes structural missing-input handling across every declared bounded axis (`--strict-missing-guards`), flags `dead_or_shadowed_axes`, and emits concrete human `signoff_cards[]` (each carrying `cliff_at_exact`, `cliff_at_decimal`, `from_value`, `to_value`, `concrete_pair`, `citations`, and a plain-English confirmation `question`).
+
 ### Zero-Dependency MCP Server (`graphula-ml mcp`)
 
-Newline-delimited JSON-RPC 2.0 over stdio implementing MCP protocol `2025-11-25` with a strict `2 MiB` frame limit and 8 read-only tools: `ml.audit_reward`, `ml.why`, `ml.calibrate`, `ml.calibrate_multi`, `ml.uncertainty`, `ml.conformal`, `ml.audit_ensemble`, and `ml.trial_gate`.
+Newline-delimited JSON-RPC 2.0 over stdio implementing MCP protocol `2025-11-25` with a strict `2 MiB` frame limit and 9 read-only tools: `ml.audit_reward`, `ml.why`, `ml.calibrate`, `ml.calibrate_multi`, `ml.uncertainty`, `ml.conformal`, `ml.audit_ensemble`, `ml.trial_gate`, and `ml.verify_policy`.
