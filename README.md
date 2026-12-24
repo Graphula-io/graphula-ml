@@ -20,7 +20,7 @@
 
 **Graphula-ML** is an Apache-2.0 ML/LLM evaluation, RLVR reward-auditing, decision-tree compilation, boundary-mining, and continuous calibration layer built strictly on top of public [Graphula](https://github.com/Graphula-io/graphula) (`graphula/v1`).
 
-> **Looking for when to use ML vs. Graphula, how messy data fits, or which command to run?** See the hosted **[Use Cases](https://graphula-io.github.io/graphula/#use-cases)**, **[Two Kinds of Messy Data](https://graphula-io.github.io/graphula/#messy-data)**, and **[Problem → Command Cookbook](https://graphula-io.github.io/graphula/#cookbook)**.
+> **Looking for when to use ML vs. Graphula, how messy data fits, or which command to run?** Explore the **[Graphula Platform & 3D Showcase](https://graphula-io.github.io/graphula/)** or jump to the Open Source **[Use Cases](https://graphula-io.github.io/graphula/open-source.html#use-cases)**, **[Two Kinds of Messy Data](https://graphula-io.github.io/graphula/open-source.html#messy-data)**, and **[Problem → Command Cookbook](https://graphula-io.github.io/graphula/open-source.html#cookbook)**.
 
 Instead of tuning post-model weights on a coarse grid or silently coercing missing judge signals to `0`, Graphula-ML compiles your scoring rubrics and axis-aligned decision trees into exact, zero-float `graphula/v1` graphs and invokes public `graphula` to prove:
 
